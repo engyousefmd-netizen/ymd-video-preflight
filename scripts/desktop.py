@@ -24,7 +24,8 @@ from ymd_preflight.core import inspect_streams
 from ymd_preflight.review_state import DecisionStore, timeline_timecode
 from ymd_preflight.workflow import compare_reports, prepare_batch, read_report
 from ymd_preflight.inline_preview import decode_inline_context
-from ymd_preflight.review import clamp_time, context_clip, findings, preview_frame_timed, source_signature
+from ymd_preflight.review import (clamp_time, context_clip, display_finding_detail, findings,
+                                  preview_frame_timed, source_signature)
 
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -857,7 +858,7 @@ class Desktop:
                 decision_box.set(decision_names[decisions.get(row)] if decisions else "Unavailable")
             except (OSError, ValueError):
                 decision_box.set("Open")
-            description = f"{row.kind}: {row.detail}"
+            description = f"{row.kind}: {display_finding_detail(row)}"
             if row.start is None or indexed_video is None:
                 active["generation"] += 1
                 detail.configure(text=description)
