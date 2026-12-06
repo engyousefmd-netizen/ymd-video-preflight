@@ -10,8 +10,9 @@ $bits = (& python -c "import struct; print(8*struct.calcsize('P'))").Trim()
 if ($LASTEXITCODE -or $bits -ne "64") { throw "Use x64 Python." }
 $ffmpeg = (Get-Command ffmpeg -CommandType Application -ErrorAction Stop).Source
 $ffprobe = (Get-Command ffprobe -CommandType Application -ErrorAction Stop).Source
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name YMDVideoPreflight --paths . `
-    --add-data "examples/media:examples/media" --distpath dist --workpath build/portable --specpath build/portable scripts/portable_entry.py
+$sampleDir = Join-Path $root "examples/media"
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name YMDVideoPreflight --paths $root `
+    --add-data "${sampleDir}:examples/media" --distpath dist --workpath build/portable --specpath build/portable scripts/portable_entry.py
 if ($LASTEXITCODE) { throw "PyInstaller failed: $LASTEXITCODE" }
 
 $bundle = Join-Path $root "dist/YMDVideoPreflight"
@@ -37,7 +38,7 @@ try {
     if (!$proc.WaitForExit(45000)) { $proc.Kill(); throw "Portable window startup timed out." }
     if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
     $window = Get-Content $probePath -Raw | ConvertFrom-Json
-    if (!$window.frozen -or !$window.tk -or !$window.window_title -or !$window.ffmpeg -or !$window.ffprobe -or $window.version -ne $version) {
+    if (!$window.frozen -or !$window.tk -or !$window.window_title -or !$window.ffmpeg -or !$window.ffprobe -or !$window.sample_media -or $window.version -ne $version) {
         throw "Portable window failed the smoke check."
     }
 
