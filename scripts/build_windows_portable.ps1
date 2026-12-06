@@ -10,6 +10,17 @@ $bits = (& python -c "import struct; print(8*struct.calcsize('P'))").Trim()
 if ($LASTEXITCODE -or $bits -ne "64") { throw "Use x64 Python." }
 $ffmpeg = (Get-Command ffmpeg -CommandType Application -ErrorAction Stop).Source
 $ffprobe = (Get-Command ffprobe -CommandType Application -ErrorAction Stop).Source
+$real = $null
+if ($env:ChocolateyInstall) {
+    $toolsDir = Join-Path $env:ChocolateyInstall "lib/ffmpeg/tools"
+    if (Test-Path $toolsDir) {
+        $real = Get-ChildItem $toolsDir -Filter ffmpeg.exe -File -Recurse |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName "ffprobe.exe") } | Select-Object -First 1
+    }
+}
+$env:PATH = "$(Split-Path $ffmpeg);$(Split-Path $ffprobe);$env:PATH"
+if ($real) { $env:PATH = "$($real.DirectoryName);$env:PATH" }
+if (-not $env:PATHEXT) { $env:PATHEXT = ".COM;.EXE;.BAT;.CMD" }
 $sampleDir = Join-Path $root "examples/media"
 python -m PyInstaller --noconfirm --clean --onedir --windowed --name YMDVideoPreflight --paths $root `
     --add-data "${sampleDir}:examples/media" --distpath dist --workpath build/portable --specpath build/portable scripts/portable_entry.py
@@ -37,7 +48,9 @@ $proc = Start-Process -FilePath $exe -ArgumentList @("--portable-smoke", "--outp
 try {
     if (!$proc.WaitForExit(45000)) { $proc.Kill(); throw "Portable window startup timed out." }
     if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
-    $window = Get-Content $probePath -Raw | ConvertFrom-Json
+    $details = Get-Content $probePath -Raw -Encoding utf8
+    Write-Host "Portable diagnostic: $details"
+    $window = $details | ConvertFrom-Json
     if (!$window.frozen -or !$window.tk -or !$window.window_title -or !$window.ffmpeg -or !$window.ffprobe -or !$window.sample_media -or $window.version -ne $version) {
         throw "Portable window failed the smoke check."
     }
