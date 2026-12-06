@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Add silent in-window visual context with play/pause and scrubbing; retain the separate audio-capable playback path.
+- Show decoded frame time separately from finding time when available, default to open findings, and identify tracks and caption scope not checked.
+- Expand selected batch error details and retry only a failed export without replacing an existing report.
+- Add real editorial acceptance fixtures and an evidence-based evaluation of 18 product ideas.
+
 - Jump from a desktop finding to its decoded local frame; copy export-relative time or play a short context clip.
 - Combine coincident media warnings in the desktop preview and add parsed SRT ranges to timed subtitle findings.
 

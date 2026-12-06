@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
@@ -21,7 +22,8 @@ from ymd_preflight import __version__
 from ymd_preflight.core import inspect_streams
 from ymd_preflight.review_state import DecisionStore, timeline_timecode
 from ymd_preflight.workflow import compare_reports, prepare_batch, read_report
-from ymd_preflight.review import clamp_time, context_clip, findings, preview_frame, source_signature
+from ymd_preflight.inline_preview import decode_inline_context
+from ymd_preflight.review import clamp_time, context_clip, findings, preview_frame_timed, source_signature
 
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
@@ -368,7 +370,7 @@ class Desktop:
             return
         try:
             batch_root = Path(tempfile.mkdtemp(prefix="YMD-batch-", dir=folder))
-            entries = prepare_batch([Path(f) for f in files], batch_root)
+            entries = list(prepare_batch([Path(f) for f in files], batch_root))
         except (OSError, ValueError) as exc:
             messagebox.showerror("Batch queue", str(exc), parent=self.root)
             return
@@ -395,6 +397,8 @@ class Desktop:
         items = [view.insert("", "end", values=(e.video.name, "Queued",
                 e.warning or (e.subtitles.name if e.subtitles else "—"))) for e in entries]
         signatures = {}
+        retryable = set()
+        busy_here = {"active": True}
         self.batch_busy = True
         self.batch_button.configure(state="disabled")
         self.run_button.configure(state="disabled")
@@ -420,11 +424,12 @@ class Desktop:
                             log = fp.read(50_000)
                     lines = [row.strip() for row in log.decode("utf-8", "replace").splitlines() if row.strip()]
                     reason = (lines[-1] if lines else f"scanner exit {run.returncode}").removeprefix("YMD Preflight: ")
-                    return "Not scanned: " + reason[:130], None
+                    return "Not scanned: " + reason, None
                 data = read_report(report_json)
                 counts = data["summary"]["counts"]
                 if run.returncode:
-                    return "Incomplete", signature
+                    warnings = data.get("analysis", {}).get("warnings") or ()
+                    return "Incomplete" + (": " + str(warnings[-1]) if warnings else ""), signature
                 return f"{counts['warn']} review · {counts['fail']} failed", signature
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 why = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
@@ -450,17 +455,36 @@ class Desktop:
 
         view.bind("<Double-1>", open_result)
 
-        def next_entry(index):
-            if index == len(items):
-                self.batch_busy = False
-                self.run_button.configure(state="normal")
-                self.batch_button.configure(state="normal")
-                title.configure(text=f"Queue finished · {len(signatures)}/{len(entries)} reports")
-                pool.shutdown(wait=False)
-                return
+        details = tk.Label(body, text="Select an export to see the complete status.", fg=INK, bg=PANEL,
+                           justify="left", anchor="w", wraplength=800, padx=9, pady=9)
+        details.pack(fill="x", pady=(7, 0))
+        details.bind("<Configure>", lambda event: details.configure(wraplength=max(250, event.width-22)))
+
+        def selected_details(_event=None):
+            selected = view.selection()
+            retry_button.configure(state="normal" if selected and not self.batch_busy and selected[0] in retryable else "disabled")
+            if selected:
+                item = selected[0]
+                full = view.set(item, "status")
+                caption = view.set(item, "captions")
+                note = "" if caption == "—" else f"\nCaptions: {caption}"
+                details.configure(text=full + note)
+
+        def set_busy(active):
+            busy_here["active"] = active
+            self.batch_busy = active
+            self.batch_button.configure(state="disabled" if active else "normal")
+            self.run_button.configure(state="disabled" if active else "normal")
+            selected_details()
+
+        def queue_title():
+            title.configure(text=f"Queue finished · {len(signatures)}/{len(entries)} reports")
+
+        def scan_one(index, on_finish):
             item, entry = items[index], entries[index]
             view.set(item, "status", "Scanning…")
             view.see(item)
+            selected_details()
             future = pool.submit(scan, entry)
 
             def poll():
@@ -474,18 +498,62 @@ class Desktop:
                 view.set(item, "status", summary)
                 if signature:
                     signatures[item] = signature
-                next_entry(index + 1)
+                else:
+                    signatures.pop(item, None)
+                if not signature or summary.startswith("Incomplete"):
+                    retryable.add(item)
+                else:
+                    retryable.discard(item)
+                selected_details()
+                on_finish()
 
             dialog.after(100, poll)
 
-        def close_batch():
-            if self.batch_busy:
-                messagebox.showinfo("Batch running", "Wait for the queue to finish before closing.", parent=dialog)
-            else:
-                dialog.destroy()
+        def next_entry(index):
+            if index == len(items):
+                set_busy(False)
+                queue_title()
+                return
+            scan_one(index, lambda: next_entry(index + 1))
 
-        self.button(body, "Open selected result", open_result).pack(anchor="w", pady=(8, 0))
+        def retry_selected():
+            selected = view.selection()
+            if self.batch_busy or not selected or selected[0] not in retryable:
+                return
+            index = items.index(selected[0])
+            try:
+                item = prepare_batch([entries[index].video], batch_root)[0]
+            except (OSError, ValueError) as exc:
+                details.configure(text=str(exc))
+                return
+            entries[index] = item
+            view.set(selected[0], "captions", item.warning or (item.subtitles.name if item.subtitles else "—"))
+            set_busy(True)
+
+            def done():
+                set_busy(False)
+                queue_title()
+
+            scan_one(index, done)
+
+        def close_batch():
+            if busy_here["active"]:
+                messagebox.showinfo("Batch running", "Wait for the queue to finish before closing.", parent=dialog)
+                return
+            pool.shutdown(wait=False, cancel_futures=True)
+            if close_batch in self.review_windows:
+                self.review_windows.remove(close_batch)
+            dialog.destroy()
+
+        buttons = tk.Frame(body, bg=BG)
+        buttons.pack(fill="x", pady=(8, 0))
+        self.button(buttons, "Open selected result", open_result).pack(side="left")
+        retry_button = self.button(buttons, "Retry selected", retry_selected)
+        retry_button.pack(side="left", padx=8)
+        retry_button.configure(state="disabled")
+        view.bind("<<TreeviewSelect>>", selected_details)
         dialog.protocol("WM_DELETE_WINDOW", close_batch)
+        self.review_windows.append(close_batch)
         next_entry(0)
 
     def review(self):
@@ -520,7 +588,21 @@ class Desktop:
         counts = report["summary"]["counts"]
         scan_state = "Full scan" if report["analysis"]["full_scan"] else "Incomplete scan"
         self.label(box, f"{scan_state}   ·   {counts['warn']} checks to review   ·   {counts['fail']} failed",
-                   14, color=SUB).pack(anchor="w", pady=(0, 12))
+                   14, color=SUB).pack(anchor="w", pady=(0, 5))
+        track_count = len((report.get("tracks") or {}).get("audio") or ())
+        coverage_audio = (f"Audio #{audio['stream_index']} selected ({track_count} available)"
+                          if audio.get("stream_index") is not None and track_count else
+                          "Audio selected" if audio else "No audio scanned")
+        subtitles = report.get("subtitles")
+        if not subtitles:
+            coverage_subs = "Captions not checked"
+        elif any(issue.get("severity") == "fail" for issue in subtitles.get("issues", ())):
+            coverage_subs = "Caption check has errors"
+        else:
+            coverage_subs = (f"Embedded text #{subtitles['stream_index']}" if subtitles.get("source") == "embedded"
+                             else "External SRT checked")
+        self.label(box, f"{coverage_audio}   ·   {coverage_subs}   ·   Burned-in captions not checked",
+                   11, color=SUB).pack(anchor="w", pady=(0, 10))
 
         main = tk.Frame(box, bg=BG)
         main.pack(fill="both", expand=True)
@@ -531,7 +613,18 @@ class Desktop:
         table.grid(row=0, column=0, sticky="nsew", padx=(0, 13))
         panel = tk.Frame(main, bg=PANEL)
         panel.grid(row=0, column=1, sticky="nsew")
-        results = ttk.Treeview(table, show="headings", columns=("kind", "location", "decision"), selectmode="browse")
+        filter_bar = tk.Frame(table, bg=BG)
+        filter_bar.pack(fill="x", pady=(0, 6))
+        show_all = tk.BooleanVar(master=preview, value=decisions is None)
+        filter_label = self.label(filter_bar, "", 11, color=SUB)
+        filter_label.pack(side="left")
+        toggle = tk.Checkbutton(filter_bar, text="Show resolved", variable=show_all, bg=BG, fg=INK,
+                                activebackground=BG, activeforeground=INK, selectcolor=PANEL,
+                                font=(self.font, 10), relief="flat", borderwidth=0)
+        toggle.pack(side="right")
+        listing = tk.Frame(table, bg=BG)
+        listing.pack(fill="both", expand=True)
+        results = ttk.Treeview(listing, show="headings", columns=("kind", "location", "decision"), selectmode="browse")
         style = ttk.Style(preview)
         style.configure("Treeview", font=(self.font, 11), rowheight=29)
         style.configure("Treeview.Heading", font=(self.font, 11, "bold"))
@@ -551,9 +644,8 @@ class Desktop:
             except (OSError, ValueError):
                 saved = "Unavailable"
             rows[results.insert("", "end", values=(row.kind, location, saved))] = row
-        if not rows:
-            results.insert("", "end", values=("No flagged items", "—"))
-        scroll = ttk.Scrollbar(table, orient="vertical", command=results.yview)
+        empty_row = results.insert("", "end", values=("No open findings", "—"))
+        scroll = ttk.Scrollbar(listing, orient="vertical", command=results.yview)
         scroll.pack(side="right", fill="y")
         results.configure(yscrollcommand=scroll.set)
         results.pack(side="left", fill="both", expand=True)
@@ -567,7 +659,13 @@ class Desktop:
         detail.bind("<Configure>", lambda event: detail.configure(wraplength=max(150, event.width - 25)))
         actions = tk.Frame(panel, bg=PANEL)
         actions.pack(fill="x", padx=10, pady=(2, 9))
-        active = {"time": None, "generation": 0, "pending": None, "player": None, "closed": False}
+        active = {"time": None, "generation": 0, "pending": None, "player": None, "closed": False,
+                  "selection_generation": 0, "frame_result": None, "inline": None, "tick": None,
+                  "playing": False, "inline_busy": False, "audio_busy": False, "inline_epoch": 0.0, "inline_index": -1}
+        transport = tk.Frame(panel, bg=PANEL)
+        transport.pack(fill="x", padx=10, pady=(0, 6))
+        transport.pack_forget()
+        position_label = self.label(transport, "", 10, color=SUB, bg=PANEL)
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ymd-review")
 
         def run_decoder(callback, handler, *, frame=False):
@@ -587,12 +685,14 @@ class Desktop:
                     raise RuntimeError("The source changed. Rerun the scan to review the new file.")
                 return result
 
+            selection_generation = active["selection_generation"]
             future = pool.submit(verified)
             if frame:
                 active["pending"] = future
 
             def poll():
-                if active["closed"] or (frame and generation != active["generation"]):
+                if (active["closed"] or selection_generation != active["selection_generation"] or
+                        (frame and generation != active["generation"])):
                     return
                 if not future.done():
                     preview.after(80, poll)
@@ -603,50 +703,178 @@ class Desktop:
                     detail.configure(text=str(exc))
                     if frame:
                         frame_label.configure(image="", text="Frame unavailable")
-                    else:
-                        context_button.configure(state="normal")
+                    active["inline_busy"] = False
+                    active["audio_busy"] = False
+                    inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
+                    context_button.configure(state="normal" if active["time"] else "disabled")
             preview.after(80, poll)
 
-        def show_image(data):
-            picture = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"), master=preview)
+        def show_image(data, *, ppm=False):
+            if ppm:
+                picture = tk.PhotoImage(data=data, format="PPM", master=preview)
+            else:
+                picture = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"), master=preview)
             max_width = max(260, panel.winfo_width() - 16)
             if picture.width() > max_width:
                 picture = picture.subsample((picture.width() + max_width - 1) // max_width)
             frame_label.image = picture
             frame_label.configure(text="", image=picture)
 
+        def stop_inline():
+            active["playing"] = False
+            if active["tick"] is not None:
+                preview.after_cancel(active["tick"])
+                active["tick"] = None
+            play_pause.configure(text="Play")
+
+        def hide_transport():
+            stop_inline()
+            active["inline"] = None
+            active["inline_index"] = -1
+            active["inline_busy"] = False
+            transport.pack_forget()
+
+        def show_frame_result(frame):
+            active["frame_result"] = frame
+            show_image(frame.image)
+            if not active["audio_busy"]:
+                inline_button.configure(state="normal")
+            prior = detail.cget("text")
+            actual = (format_time(frame.actual_seconds)
+                      if frame.actual_seconds is not None else "not verified")
+            detail.configure(text=f"{prior}\nDecoded frame: {actual}")
+
         def select(_event=None):
             selected = results.selection()
             row = rows.get(selected[0]) if selected else None
+            active["selection_generation"] += 1
+            if active["player"] is not None and active["player"].poll() is None:
+                active["player"].terminate()
+            if active["pending"] is not None:
+                active["pending"].cancel()
+            hide_transport()
             active["time"] = None
+            active["frame_result"] = None
+            active["audio_busy"] = False
             copy_button.configure(state="disabled")
             context_button.configure(state="disabled")
+            inline_button.configure(state="disabled")
             state = "readonly" if row and decisions else "disabled"
             decision_box.configure(state=state)
             if not row:
+                detail.configure(text="")
+                frame_label.configure(image="", text="Choose an open finding to review.")
                 return
             try:
                 decision_box.set(decision_names[decisions.get(row)] if decisions else "Unavailable")
             except (OSError, ValueError):
                 decision_box.set("Open")
-            text = f"{row.kind}: {row.detail}"
+            description = f"{row.kind}: {row.detail}"
             if row.start is None or indexed_video is None:
                 active["generation"] += 1
-                detail.configure(text=text)
+                detail.configure(text=description)
                 frame_label.configure(image="", text="There is no timed picture for this finding.")
                 return
-            actual = clamp_time(row.start, duration)
-            active["time"] = (row.start, actual)
+            seek_time = clamp_time(row.start, duration)
+            active["time"] = (row.start, seek_time)
             context_button.configure(state="normal")
             copy_button.configure(state="normal")
-            label = format_time(row.start)
-            if abs(actual - row.start) > .001:
-                label += f" (showing last available area: {format_time(actual)})"
+            label = f"Finding: {format_time(row.start)}"
+            if abs(seek_time - row.start) > .001:
+                label += f" (seek limited to {format_time(seek_time)})"
             if timeline["start"] is not None:
                 label += f" / Timeline {timeline_timecode(row.start, timeline['start'], timeline['fps'])}"
-            detail.configure(text=f"{label}  ·  {text}")
+            detail.configure(text=f"{label}  ·  {description}")
             frame_label.configure(image="", text="Loading frame…")
-            run_decoder(lambda: preview_frame(source_path, actual, duration, indexed_video), show_image, frame=True)
+            run_decoder(lambda: preview_frame_timed(source_path, seek_time, duration, indexed_video),
+                        show_frame_result, frame=True)
+
+        def draw_inline(index):
+            clip = active["inline"]
+            if clip is None:
+                return
+            index = min(len(clip.frames) - 1, max(0, int(float(index))))
+            if index != active["inline_index"]:
+                show_image(clip.frames[index], ppm=True)
+                active["inline_index"] = index
+            seek_value.set(index)
+            position_label.configure(text=f"Visual preview (silent) · {format_time(clip.start + index / clip.fps)}")
+
+        def tick():
+            active["tick"] = None
+            clip = active["inline"]
+            if not active["playing"] or clip is None:
+                return
+            elapsed = time.monotonic() - active["inline_epoch"]
+            index = int(elapsed * clip.fps)
+            if index >= len(clip.frames):
+                draw_inline(len(clip.frames) - 1)
+                stop_inline()
+                return
+            draw_inline(index)
+            active["tick"] = preview.after(max(15, clip.interval_ms // 2), tick)
+
+        def toggle_play():
+            clip = active["inline"]
+            if clip is None:
+                return
+            if active["playing"]:
+                stop_inline()
+                return
+            index = int(seek.get())
+            if index >= len(clip.frames) - 1:
+                index = 0
+            active["inline_epoch"] = time.monotonic() - index / clip.fps
+            active["playing"] = True
+            play_pause.configure(text="Pause")
+            tick()
+
+        def scrub(index):
+            if active["inline"] is not None:
+                stop_inline()
+                draw_inline(index)
+
+        def return_to_frame():
+            hide_transport()
+            frame = active["frame_result"]
+            if frame is not None:
+                show_image(frame.image)
+
+        def inline_loaded(clip):
+            active["inline"] = clip
+            active["inline_busy"] = False
+            inline_button.configure(state="normal")
+            context_button.configure(state="normal")
+            seek.configure(to=len(clip.frames) - 1)
+            transport.pack(fill="x", padx=10, pady=(0, 6), before=actions)
+            draw_inline(0)
+            toggle_play()
+
+        def inline():
+            if (active["time"] is None or active["frame_result"] is None or
+                    active["inline_busy"] or active["audio_busy"]):
+                return
+            if active["inline"] is not None:
+                toggle_play()
+                return
+            if active["player"] is not None and active["player"].poll() is None:
+                active["player"].terminate()
+            actual = active["time"][1]
+            active["inline_busy"] = True
+            inline_button.configure(state="disabled")
+            context_button.configure(state="disabled")
+            frame_label.configure(image="", text="Preparing silent preview…")
+            run_decoder(lambda: decode_inline_context(source_path, actual, duration, indexed_video),
+                        inline_loaded, frame=True)
+
+        play_pause = ttk.Button(transport, text="Play", command=toggle_play)
+        play_pause.pack(side="left")
+        seek_value = tk.IntVar(master=preview, value=0)
+        seek = tk.Scale(transport, from_=0, to=1, orient="horizontal", showvalue=False, variable=seek_value, command=scrub,
+                        borderwidth=0, highlightthickness=0, bg=PANEL)
+        seek.pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Button(transport, text="Back to frame", command=return_to_frame).pack(side="right")
+        position_label.pack(side="bottom", anchor="w")
 
         def copy():
             if active["time"] is not None:
@@ -659,6 +887,8 @@ class Desktop:
                 preview.after(900, lambda: copy_button.configure(text="Copy time"))
 
         def play_clip(path):
+            active["audio_busy"] = False
+            inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
             context_button.configure(state="normal")
             exe = shutil.which("ffplay")
             if exe:
@@ -674,27 +904,56 @@ class Desktop:
                 detail.configure(text=f"Open the local preview file: {path}")
 
         def play():
-            if active["time"] is None:
+            if active["time"] is None or active["inline_busy"] or active["audio_busy"]:
                 return
             actual = active["time"][1]
+            stop_inline()
+            active["audio_busy"] = True
+            inline_button.configure(state="disabled")
             context_button.configure(state="disabled")
             try:
                 folder = Path(tempfile.mkdtemp(prefix="context-", dir=report_path.parent))
             except OSError as exc:
                 detail.configure(text=f"Could not create a local context preview: {exc}")
+                active["audio_busy"] = False
+                inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
                 context_button.configure(state="normal")
                 return
             run_decoder(lambda: context_clip(source_path, folder / "review.mp4", actual, duration,
                                              indexed_video, audio.get("stream_index")), play_clip)
 
-        context_button = self.button(actions, "Play context ±3s", play, primary=True)
-        context_button.pack(side="left")
+        inline_button = ttk.Button(actions, text="Preview ±3s", command=inline, state="disabled")
+        inline_button.pack(side="left", ipady=7, padx=(0, 6))
+        context_button = ttk.Button(actions, text="With audio", command=play)
+        context_button.pack(side="left", ipady=7)
         context_button.configure(state="disabled")
         copy_button = self.button(actions, "Copy time", copy)
         copy_button.pack(side="left", padx=7)
         copy_button.configure(state="disabled")
         decision_box = ttk.Combobox(actions, values=list(decision_ids), width=10, state="disabled")
         decision_box.pack(side="left", padx=6)
+
+        def filter_findings():
+            visible = 0
+            pending = 0
+            previous = results.selection()
+            for item in rows:
+                resolved = results.set(item, "decision") in ("Intentional", "Fixed")
+                if not resolved:
+                    pending += 1
+                if show_all.get() or not resolved:
+                    results.reattach(item, "", "end")
+                    visible += 1
+                else:
+                    results.detach(item)
+            filter_label.configure(text=f"{pending} open · {len(rows) - pending} resolved")
+            if visible:
+                results.detach(empty_row)
+            else:
+                results.reattach(empty_row, "", "end")
+            if previous and previous[0] not in results.get_children():
+                results.selection_remove(previous)
+                select()
 
         def save_decision(_event=None):
             selected = results.selection()
@@ -707,7 +966,10 @@ class Desktop:
                 messagebox.showerror("Decision not saved", str(exc), parent=preview)
                 return
             results.set(selected[0], "decision", choice)
+            filter_findings()
 
+        toggle.configure(command=filter_findings)
+        filter_findings()
         decision_box.bind("<<ComboboxSelected>>", save_decision)
         results.bind("<<TreeviewSelect>>", select)
         footer = tk.Frame(box, bg=BG)
@@ -756,6 +1018,7 @@ class Desktop:
 
         def close_review():
             active["closed"] = True
+            stop_inline()
             if active["player"] is not None and active["player"].poll() is None:
                 active["player"].terminate()
             pool.shutdown(wait=False, cancel_futures=True)

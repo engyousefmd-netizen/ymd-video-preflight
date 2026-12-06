@@ -229,8 +229,21 @@ def parse_events(log: str, duration: float | None, profile: Profile, *,
                 span["open_at_end"] = True
             events[kind].append(span)
 
-    for match in re.finditer(rf"black_start:({_NUMBER})\s+black_end:({_NUMBER})\s+black_duration:({_NUMBER})", log):
+    # An FFmpeg EOF summary may use the final frame's PTS instead of the
+    # exclusive end. A real exit from black emits frame metadata; the EOF
+    # summary does not. Only an unmatched, corroborated start may be extended,
+    # and only to the end of the selected video track (never the container).
+    black_tail_start = None
+    for marker in re.finditer(rf"\blavfi\.black_(start|end)=({_NUMBER})", log):
+        black_tail_start = finite_float(marker.group(2)) if marker.group(1) == "start" else None
+    black_summaries = list(re.finditer(
+        rf"black_start:({_NUMBER})\s+black_end:({_NUMBER})\s+black_duration:({_NUMBER})", log
+    ))
+    for index, match in enumerate(black_summaries):
         start, end, _ = map(float, match.groups())
+        if (index == len(black_summaries) - 1 and black_tail_start == start
+                and video_end is not None and start <= end < video_end):
+            end = video_end
         add("black", start, end, profile.black_min_seconds, limit=video_limit)
     for kind, min_duration, limit in [
         ("silence", profile.silence_min_seconds, audio_limit),
@@ -270,7 +283,10 @@ def scan_media(path: Path, video: dict | None, audio: dict | None, profile: Prof
             "-protocol_whitelist", "file,pipe", "-i", str(path)]
     if video:
         args += ["-map", f"0:{video['stream_index']}", "-vf",
-                 f"blackdetect=d={profile.black_min_seconds}:pic_th={profile.black_picture_ratio}:pix_th={profile.black_pixel_threshold},"
+                 # Collect transitions even if the final-frame timestamp
+                 # puts an EOF event just below the review threshold.
+                 f"blackdetect=d=0:pic_th={profile.black_picture_ratio}:pix_th={profile.black_pixel_threshold},"
+                 "metadata=mode=print:key=lavfi.black_start,metadata=mode=print:key=lavfi.black_end,"
                  f"freezedetect=n={profile.freeze_noise_ratio}:d={profile.freeze_min_seconds}"]
     else:
         args += ["-vn"]
