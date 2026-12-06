@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ymd-video-preflight"
-version = "0.2.1"
+version = "0.2.2"
 description = "Local video delivery checks with Arabic and English reports"
 readme = "README.md"
 requires-python = ">=3.10"

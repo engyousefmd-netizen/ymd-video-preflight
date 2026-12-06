@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 $root = (Get-Location).Path
-$expectedVersion = "0.2.1"
+$expectedVersion = "0.2.2"
 $version = (& python -c "import ymd_preflight; print(ymd_preflight.__version__)").Trim()
 if ($LASTEXITCODE -or $version -ne $expectedVersion) { throw "Expected application version $expectedVersion." }
 $bits = (& python -c "import struct; print(8*struct.calcsize('P'))").Trim()
@@ -30,7 +30,7 @@ $bundle = Join-Path $root "dist/YMDVideoPreflight"
 $exe = Join-Path $bundle "YMDVideoPreflight.exe"
 Copy-Item LICENSE (Join-Path $bundle "LICENSE-YMD.txt")
 Copy-Item docs/PORTABLE.md (Join-Path $bundle "START-HERE.md")
-Copy-Item docs/RELEASE_NOTES_0.2.1.md (Join-Path $bundle "RELEASE-NOTES.md")
+Copy-Item docs/RELEASE_NOTES_0.2.2.md (Join-Path $bundle "RELEASE-NOTES.md")
 python scripts/portable_notices.py $bundle
 if ($LASTEXITCODE) { throw "Could not stage third-party license notices." }
 if (Get-ChildItem -Recurse $bundle -Include ffmpeg.exe,ffprobe.exe,ffplay.exe) {
@@ -50,7 +50,7 @@ try {
     if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
     $details = Get-Content $probePath -Raw -Encoding utf8
     Write-Host "Portable diagnostic: $details"
-    python -c 'import json,sys; w=json.load(open(sys.argv[1],encoding="utf-8")); assert w["frozen"] and w["tk"] and w["window_title"] and w["ffmpeg"] and w["ffprobe"] and w["sample_ui_scan"] and w["version"] == sys.argv[2].strip(), w' "$probePath" "$expectedVersion"
+    python -c 'import json,sys; w=json.load(open(sys.argv[1],encoding="utf-8")); assert w["frozen"] and w["tk"] and w["window_title"] and w["ffmpeg"] and w["ffprobe"] and w["sample_ui_scan"] and w["sample_ui_compact_review"] and w["version"] == sys.argv[2].strip(), w' "$probePath" "$expectedVersion"
     if ($LASTEXITCODE) { throw "Portable window failed the smoke check." }
 
     $inputVideo = Join-Path $smoke "sample video.mp4"
