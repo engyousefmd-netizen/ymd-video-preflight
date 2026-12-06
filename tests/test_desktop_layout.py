@@ -58,7 +58,7 @@ class DesktopLayoutTests(unittest.TestCase):
                 return next(w for w in walk(win) if wording(w) == label)
 
             controls = ("Preview ±3s", "With audio", "Copy time", "Open full HTML report",
-                        "Timeline timecode", "Back", "Show resolved")
+                        "Save HTML…", "Timeline timecode", "Back", "Show resolved")
 
             def assert_fit(names):
                 root.update_idletasks()
@@ -120,6 +120,13 @@ class DesktopLayoutTests(unittest.TestCase):
             root.update()
             self.assertFalse(button("Back to frame").winfo_ismapped())
             self.assertEqual(rows.set(untimed, "decision"), "Open")
+            destination = Path(storage) / "independent.html"
+            with patch("scripts.desktop.filedialog.asksaveasfilename", return_value=str(destination)):
+                button("Save HTML…").invoke()
+            self.assertEqual(destination.read_bytes(), app.report.read_bytes())
+            for close in list(app.review_windows):
+                close()
+            self.assertIn(b"<!doctype html>", destination.read_bytes().lower())
 
 
     def test_editor_can_choose_count_rule_for_own_external_captions(self):

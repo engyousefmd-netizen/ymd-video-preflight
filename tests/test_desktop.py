@@ -1,6 +1,8 @@
 """Display-independent launcher checks; end-to-end clicks are verified separately."""
 from pathlib import Path
 import sys
+import tempfile
+from unittest.mock import patch
 import unittest
 
 try:
@@ -9,7 +11,7 @@ except ImportError:
     tkinter = None
 
 if tkinter is not None:
-    from scripts.desktop import finding_markers, format_time, scan_command, scan_incomplete_reason
+    from scripts.desktop import finding_markers, format_time, save_html_copy, scan_command, scan_incomplete_reason
 
 
 @unittest.skipIf(tkinter is None, "optional Tkinter is not installed")
@@ -64,3 +66,34 @@ class DesktopCommandTests(unittest.TestCase):
         self.assertIn("Advanced options", timeout)
         integrity = scan_incomplete_reason({"analysis": {"warnings": ["Decoder stopped."]}})
         self.assertEqual(integrity, "Decoder stopped.")
+
+
+    def test_save_copies_bytes_and_never_overwrites(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, dest = root / "report.html", root / "deliverable.html"
+            source.write_text("<html>تقرير</html>", encoding="utf-8")
+            save_html_copy(source, dest)
+            self.assertEqual(dest.read_bytes(), source.read_bytes())
+            dest.write_bytes(b"must survive")
+            with self.assertRaises(FileExistsError):
+                save_html_copy(source, dest)
+            self.assertEqual(dest.read_bytes(), b"must survive")
+            with self.assertRaises(ValueError):
+                save_html_copy(source, root / "not-a-report.exe")
+
+    def test_failed_copy_does_not_leave_a_partial_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source, dest = root / "report.html", root / "deliverable.html"
+            source.write_bytes(b"source report")
+
+            def fail(original, output):
+                output.write(b"partial bytes")
+                raise OSError("write failed")
+
+            with patch("scripts.desktop.shutil.copyfileobj", side_effect=fail):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    save_html_copy(source, dest)
+            self.assertFalse(dest.exists())
+            self.assertEqual(source.read_bytes(), b"source report")
