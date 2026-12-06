@@ -109,43 +109,91 @@ class Desktop:
         c = self.container
         self.label(c, f"YMD  /  LOCAL VIDEO QC  ·  v{__version__}", 12, color=ACCENT, bold=True).pack(anchor="w")
         self.label(c, "Video Preflight", 34, bold=True).pack(anchor="w", pady=(5, 4))
-        self.label(c, "Choose an export and review the timestamps before delivery.", color=SUB).pack(anchor="w")
+        self.label(c, "Choose an export to check it locally before delivery.", color=SUB).pack(anchor="w")
         form = tk.Frame(c, bg=BG)
         form.pack(fill="x", pady=(21, 10))
         form.grid_columnconfigure(1, weight=1)
-        self.video_name = self.make_file_row(form, "1  Video", 0, "Choose video", lambda: self.pick(False))
-        self.srt_name = self.make_file_row(form, "2  SRT captions", 1, "Choose SRT", lambda: self.pick(True))
-        options = tk.Frame(c, bg=BG)
-        options.pack(fill="x", pady=(4, 8))
-        self.label(options, "3  Profile", 15, bold=True).pack(side="left", padx=(0, 16))
-        self.profile = ttk.Combobox(options, values=list(PROFILES), state="readonly",
-                                    font=(self.font, 15), width=19)
-        self.profile.set("General")
-        self.profile.pack(side="left", padx=(0, 26), ipady=5)
-        self.label(options, "Report language", 15, bold=True).pack(side="left", padx=(0, 12))
-        self.language = ttk.Combobox(options, values=("English", "Arabic"), state="readonly",
-                                     font=(self.font, 15), width=12)
-        self.language.set("English")
-        self.language.pack(side="left", ipady=5)
-        self.track_button = self.button(options, "Audio / captions", self.choose_tracks)
-        self.track_button.pack(side="left", padx=12)
-        self.inputs.append(self.track_button)
-        self.track_status = self.label(c, "Default audio · no embedded captions selected", 11, color=SUB)
-        self.track_status.pack(anchor="w", pady=(0, 9))
+        self.video_name = self.make_file_row(form, "Video", 0, "Choose video", lambda: self.pick(False))
+        self.track_status = self.label(c, "General profile  ·  Default audio  ·  No captions selected", 11, color=SUB)
+        self.track_status.pack(anchor="w", pady=(0, 8))
+
         actions = tk.Frame(c, bg=BG)
-        actions.pack(fill="x", pady=(3, 15))
+        actions.pack(fill="x", pady=(3, 10))
         self.run_button = self.button(actions, "Run checks", self.run, primary=True)
         self.run_button.pack(side="left")
+        self.run_button.configure(state="disabled")
         self.review_button = self.button(actions, "View results", self.review)
-        self.review_button.pack(side="left", padx=12)
+        self.review_button.pack(side="left", padx=10)
         self.review_button.configure(state="disabled")
-        self.batch_button = self.button(actions, "Batch queue", self.batch)
-        self.batch_button.pack(side="left", padx=(0, 12))
-        self.compare_button = self.button(actions, "Compare reports", self.compare)
-        self.compare_button.pack(side="left")
-        self.inputs.extend((self.batch_button, self.compare_button))
-        self.status = self.label(c, "No files uploaded. The source stays unchanged.", 14, color=SUB)
-        self.status.pack(anchor="w", pady=(6, 0))
+        sample_button = ttk.Button(actions, text="Try included sample", command=self.try_sample)
+        sample_button.pack(side="left", ipady=8)
+        self.inputs.append(sample_button)
+
+        secondary = tk.Frame(c, bg=BG)
+        secondary.pack(fill="x", pady=(0, 6))
+        self.advanced_btn = ttk.Button(secondary, text="Advanced options", command=self.toggle_advanced)
+        self.advanced_btn.pack(side="left", ipady=6)
+        self.batch_button = ttk.Button(secondary, text="Batch queue", command=self.batch)
+        self.batch_button.pack(side="left", padx=7, ipady=6)
+        self.compare_button = ttk.Button(secondary, text="Compare reports", command=self.compare)
+        self.compare_button.pack(side="left", ipady=6)
+        self.inputs.extend((self.advanced_btn, self.batch_button, self.compare_button))
+        self.status = self.label(c, "No uploads. Your source stays unchanged.", 14, color=SUB)
+        self.status.pack(anchor="w", pady=(5, 0))
+
+        self.advanced = tk.LabelFrame(c, text="Optional scan settings", bg=BG, fg=SUB,
+                                       padx=12, pady=4, font=(self.font, 11))
+        af = tk.Frame(self.advanced, bg=BG)
+        af.pack(fill="x")
+        af.grid_columnconfigure(1, weight=1)
+        self.srt_name = self.make_file_row(af, "SRT captions", 0, "Choose SRT", lambda: self.pick(True))
+        self.srt_name.configure(text="Optional")
+        options = tk.Frame(self.advanced, bg=BG)
+        options.pack(fill="x", pady=(4, 7))
+        self.label(options, "Profile", 12, bold=True).pack(side="left", padx=(0, 8))
+        self.profile = ttk.Combobox(options, values=list(PROFILES), state="readonly", width=17)
+        self.profile.set("General")
+        self.profile.pack(side="left", padx=(0, 14), ipady=5)
+        self.profile.bind("<<ComboboxSelected>>", lambda _event: self.refresh_tracks())
+        self.label(options, "Report", 12, bold=True).pack(side="left", padx=(0, 8))
+        self.language = ttk.Combobox(options, values=("English", "Arabic"), state="readonly", width=10)
+        self.language.set("English")
+        self.language.pack(side="left", ipady=5)
+        self.track_button = ttk.Button(options, text="Audio / captions", command=self.choose_tracks)
+        self.track_button.pack(side="left", padx=12, ipady=6)
+        self.inputs.append(self.track_button)
+
+    def toggle_advanced(self):
+        if self.advanced.winfo_manager():
+            self.advanced.pack_forget()
+            self.advanced_btn.configure(text="Advanced options")
+        else:
+            self.advanced.pack(fill="x", pady=6, before=self.status)
+            self.advanced_btn.configure(text="Hide advanced")
+
+    def try_sample(self):
+        if self.process is not None or self.batch_busy:
+            return
+        sample, srt = SAMPLE / "synthetic-review.mp4", SAMPLE / "captions.srt"
+        if not sample.is_file() or not srt.is_file():
+            messagebox.showerror("Sample unavailable", "Download the complete source ZIP or portable build.", parent=self.root)
+            return
+        self.set_video(sample)
+        self.captions = srt
+        self.srt_name.configure(text=srt.name, fg=INK)
+        self.refresh_tracks()
+        self.run()
+
+    def set_video(self, path: Path):
+        self.video = path
+        self.captions = None
+        self.audio_choice = self.subtitle_choice = None
+        self.video_name.configure(text=path.name, fg=INK)
+        self.srt_name.configure(text="Optional", fg=SUB)
+        self.run_button.configure(state="normal")
+        self.review_button.configure(state="disabled")
+        self.refresh_tracks()
+        self.status.configure(text="Ready to run local checks.", fg=SUB)
 
     def make_file_row(self, parent, title, row, button, action):
         self.label(parent, title, 15, bold=True).grid(row=row, column=0, sticky="w", padx=(0, 22), pady=7)
@@ -168,17 +216,13 @@ class Desktop:
             self.subtitle_choice = None
             self.srt_name.configure(text=self.captions.name, fg=INK)
         else:
-            self.video = Path(file)
-            self.captions = None
-            self.audio_choice = self.subtitle_choice = None
-            self.video_name.configure(text=self.video.name, fg=INK)
-            self.srt_name.configure(text="Optional", fg=SUB)
+            self.set_video(Path(file))
         self.review_button.configure(state="disabled")
         self.refresh_tracks()
         self.status.configure(text="Ready to run local checks.")
 
     def run(self):
-        if self.process is not None:
+        if self.process is not None or self.batch_busy:
             return
         if not self.video:
             self.status.configure(text="Choose a video before running the checks.", fg="#ffc578")
@@ -249,7 +293,7 @@ class Desktop:
         aud = "Default audio" if self.audio_choice is None else f"Audio track #{self.audio_choice}"
         sub = (self.captions.name if self.captions else
                "No captions selected" if self.subtitle_choice is None else f"Embedded text track #{self.subtitle_choice}")
-        self.track_status.configure(text=f"{aud}  ·  {sub}")
+        self.track_status.configure(text=f"{self.profile.get()} profile  ·  {aud}  ·  {sub}")
 
     def choose_tracks(self):
         if not self.video:
@@ -474,7 +518,7 @@ class Desktop:
             busy_here["active"] = active
             self.batch_busy = active
             self.batch_button.configure(state="disabled" if active else "normal")
-            self.run_button.configure(state="disabled" if active else "normal")
+            self.run_button.configure(state="disabled" if active or not self.video else "normal")
             selected_details()
 
         def queue_title():

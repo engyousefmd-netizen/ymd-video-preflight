@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import time
 
 from ymd_preflight import __version__
 from ymd_preflight.cli import main as cli_main
@@ -29,12 +30,27 @@ def _smoke(args: list[str]) -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--sample-ui", action="store_true")
     options = parser.parse_args(args)
     root = tk.Tk()
     try:
         root.withdraw()
-        Desktop(root)
+        app = Desktop(root)
         root.update_idletasks()
+        sample_result = None
+        if options.sample_ui:
+            app.try_sample()
+            deadline = time.monotonic() + 45
+            while app.process is not None and time.monotonic() < deadline:
+                root.update()
+                time.sleep(.03)
+            result = app.report_data or {}
+            sample_result = bool(result.get("analysis", {}).get("full_scan") is True
+                                 and (result.get("events") or {}).get("black")
+                                 and (result.get("subtitles") or {}).get("issues"))
+            if app.process is not None:
+                app.process.kill()
+                app.process.wait(timeout=4)
         evidence = {
             "version": __version__,
             "frozen": bool(getattr(sys, "frozen", False)),
@@ -42,8 +58,11 @@ def _smoke(args: list[str]) -> int:
             "window_title": root.title(),
             "ffmpeg": bool(shutil.which("ffmpeg")),
             "ffprobe": bool(shutil.which("ffprobe")),
+            "sample_ui_scan": sample_result,
         }
         options.output.write_text(json.dumps(evidence), encoding="utf-8")
+        if options.sample_ui and not sample_result:
+            return 2
     finally:
         root.destroy()
     return 0

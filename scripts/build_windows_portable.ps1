@@ -44,13 +44,13 @@ if (Test-Path $smoke) { Remove-Item $smoke -Recurse -Force }
 New-Item -ItemType Directory $smoke | Out-Null
 $env:YMD_PORTABLE_LOG = Join-Path $smoke "portable-process.log"
 $probePath = Join-Path $smoke "window.json"
-$proc = Start-Process -FilePath $exe -ArgumentList @("--portable-smoke", "--output", "`"$probePath`"") -PassThru
+$proc = Start-Process -FilePath $exe -ArgumentList @("--portable-smoke", "--sample-ui", "--output", "`"$probePath`"") -PassThru
 try {
-    if (!$proc.WaitForExit(45000)) { $proc.Kill(); throw "Portable window startup timed out." }
+    if (!$proc.WaitForExit(60000)) { $proc.Kill(); throw "Portable window startup timed out." }
     if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
     $details = Get-Content $probePath -Raw -Encoding utf8
     Write-Host "Portable diagnostic: $details"
-    python -c 'import json,sys; w=json.load(open(sys.argv[1],encoding="utf-8")); assert w["frozen"] and w["tk"] and w["window_title"] and w["ffmpeg"] and w["ffprobe"] and w["version"] == sys.argv[2].strip(), w' "$probePath" "$expectedVersion"
+    python -c 'import json,sys; w=json.load(open(sys.argv[1],encoding="utf-8")); assert w["frozen"] and w["tk"] and w["window_title"] and w["ffmpeg"] and w["ffprobe"] and w["sample_ui_scan"] and w["version"] == sys.argv[2].strip(), w' "$probePath" "$expectedVersion"
     if ($LASTEXITCODE) { throw "Portable window failed the smoke check." }
 
     $inputVideo = Join-Path $smoke "sample video.mp4"
