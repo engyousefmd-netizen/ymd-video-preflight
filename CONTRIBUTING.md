@@ -21,3 +21,13 @@ The initial implementation has AI-assisted contributions. Reviewers should inspe
 A maintainer should reproduce reported issues, review changes, update the changelog, rerun relevant checks, and tag a release only after the intended behavior is verified. A proposed workflow file is not evidence of a completed CI run. No guaranteed response time is offered by this new project.
 
 This repository is public. File reproducible bugs and suggestions through [Issues](https://github.com/engyousefmd-netizen/ymd-video-preflight/issues/new/choose), or submit a Pull Request with a test. For feedback on real editing exports, follow [FIELD_TESTING.md](docs/FIELD_TESTING.md). Do not post identifying customer data or unpublished footage. The open [beta validation issue](https://github.com/engyousefmd-netizen/ymd-video-preflight/issues/1) tracks authentic external feedback; synthetic tests are not evidence of adoption.
+
+
+## Evidence and community expectations
+
+Use the pull-request checklist and keep each change reviewable. A good record
+shows before/after behavior, how it was checked, remaining limitations, and
+whether the result is on current source or in a downloadable release. Label
+synthetic validation as synthetic; do not count it as outside usage. Follow
+[community expectations](CODE_OF_CONDUCT.md), and report sensitive software
+issues through the [security policy](SECURITY.md), not a public reproducer.
