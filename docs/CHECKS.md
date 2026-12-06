@@ -22,6 +22,24 @@ SRT reading rate counts visible text characters after simple markup removal. Thi
 
 The bundled defaults are editable examples, not platform or accessibility standards. Use the delivery brief to set a profile. Do not claim that this report certifies a file for publication.
 
+### Optional count for shaped captions
+
+The default length and reading-speed checks still count Unicode code points.
+If your house rule does not count attached nonspacing or enclosing marks (e.g.
+Arabic tashkeel or a decomposed Latin accent), opt in under **Advanced options →
+Audio / captions** or pass `--subtitle-count-mode ignore-combining-marks` in
+the CLI. The same setting applies to external SRT and selected embedded text.
+The original text, spacing, punctuation, and timestamps are not modified. A
+standalone mark is still counted. This narrow rule is not a full implementation
+of [Unicode grapheme segmentation](https://www.unicode.org/reports/tr29/) or a
+measurement of rendered subtitle width. It does not certify a platform's rules.
+
+In the same 0.800 s cue, `مُرَاجَعَةُ الفِيدْيُو` counts as 22 code points
+(27.5/s) or 14 with attached marks excluded (17.5/s). At the sample threshold
+of 20/s only the default flags excessive speed. The report records the method;
+compare before/after using the same method so a rule change is not mislabeled
+a subtitle edit.
+
 ## Upstream documentation
 
 - [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html): `blackdetect`, `freezedetect`, `silencedetect`, `loudnorm`.

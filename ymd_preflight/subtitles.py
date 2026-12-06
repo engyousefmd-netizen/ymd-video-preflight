@@ -5,7 +5,10 @@ from __future__ import annotations
 import html
 import re
 import stat
+import unicodedata
 from pathlib import Path
+
+from .profiles import SUBTITLE_COUNT_MODES
 
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -33,12 +36,29 @@ def _issue_adder(result: dict):
     return issue
 
 
+def _caption_length(line: str, count_mode: str) -> int:
+    if count_mode == "codepoints":
+        return len(line)
+    # Keep a detached mark as one item. Ignore marks attached to a visible
+    # character, not spacing signs or symbols. This is not full UAX #29.
+    count, base = 0, False
+    for char in line:
+        category = unicodedata.category(char)
+        if category in ("Mn", "Me"):
+            count += int(not base)
+        else:
+            count += 1
+            base = not char.isspace() and not category.startswith("C")
+    return count
+
+
 def audit_srt(
     path: Path,
     duration_seconds: float | None,
     max_chars_per_line: int = 42,
     max_cps: float = 20,
     max_lines: int = 2,
+    *, count_mode: str = "codepoints",
 ) -> dict:
     """Audit a subtitle file without changing it.
 
@@ -47,6 +67,7 @@ def audit_srt(
     that index is absent/invalid. Character counts are approximate Unicode
     code-point counts after removing HTML tags and decoding HTML entities;
     CPS includes spaces within lines but excludes line breaks and padding.
+    The optional mode ignores attached nonspacing/enclosing marks.
     File, decoding and syntax errors are returned as ``fail`` issues.
     Readability, ordering and timeline checks are advisory ``warn`` issues.
     """
@@ -93,7 +114,7 @@ def audit_srt(
         )
         return result
 
-    return audit_srt_text(text, path.name, duration_seconds, max_chars_per_line, max_cps, max_lines)
+    return audit_srt_text(text, path.name, duration_seconds, max_chars_per_line, max_cps, max_lines, count_mode=count_mode)
 
 
 def audit_srt_text(
@@ -103,8 +124,11 @@ def audit_srt_text(
     max_chars_per_line: int = 42,
     max_cps: float = 20,
     max_lines: int = 2,
+    *, count_mode: str = "codepoints",
 ) -> dict:
     """Audit already-decoded SRT, including locally extracted embedded tracks."""
+    if count_mode not in SUBTITLE_COUNT_MODES:
+        raise ValueError("Unknown subtitle count mode.")
     result = {"file": source_label, "cue_count": 0, "issues": []}
     add_issue = _issue_adder(result)
     position = None
@@ -206,15 +230,16 @@ def audit_srt_text(
                 f"Cue has {len(visible_lines)} lines; the configured limit is {max_lines}.", f"المقطع فيه {len(visible_lines)} سطور؛ الحد المضبوط {max_lines}.",
             )
         for line_number, line in enumerate(visible_lines, 1):
-            if len(line) > max_chars_per_line:
+            length = _caption_length(line, count_mode)
+            if length > max_chars_per_line:
                 issue(
                     "srt_line_too_long", "warn", cue,
-                    f"Text line {line_number} has approximately {len(line)} characters; "
-                    f"the configured limit is {max_chars_per_line}.", f"السطر {line_number} طوله حوالي {len(line)} حرف؛ الحد المضبوط {max_chars_per_line}.",
+                    f"Text line {line_number} has approximately {length} characters; "
+                    f"the configured limit is {max_chars_per_line}.", f"السطر {line_number} طوله حوالي {length} حرف؛ الحد المضبوط {max_chars_per_line}.",
                 )
 
         if valid_interval:
-            characters = sum(len(line.strip()) for line in visible_lines)
+            characters = sum(_caption_length(line.strip(), count_mode) for line in visible_lines)
             cps = characters * 1000 / (end_ms - start_ms)
             if cps > max_cps:
                 issue(

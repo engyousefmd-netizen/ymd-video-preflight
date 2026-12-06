@@ -42,3 +42,10 @@ class DesktopCommandTests(unittest.TestCase):
         self.assertEqual(finding_markers(rows, None, 124), [])
         self.assertEqual(finding_markers(rows, float("inf"), 124), [])
         self.assertEqual(finding_markers(rows, 10, 30), [])
+
+
+    def test_cli_mode_only_when_editor_enables_it(self):
+        args = (Path("video.mp4"), Path("captions.srt"), "general", "ar", Path("out"))
+        self.assertNotIn("--subtitle-count-mode", scan_command(*args))
+        actual = scan_command(*args, subtitle_count_mode="ignore-combining-marks")
+        self.assertEqual(actual[actual.index("--subtitle-count-mode") + 1], "ignore-combining-marks")

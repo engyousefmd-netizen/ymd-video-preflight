@@ -39,6 +39,9 @@ _WORDS = {
         "sample_rate": "Sample rate", "channels": "Channels", "lufs": "Integrated loudness",
         "peak": "True peak", "lra": "Loudness range", "target_aspect": "Target aspect ratio",
         "target_lufs": "Loudness target", "tolerance": "Loudness tolerance",
+        "subtitle_count": "Caption length / speed",
+        "caption_codepoints": "Unicode code points",
+        "caption_marks_ignored": "Attached nonspacing marks excluded",
         "black": "Dark / black frames", "silence": "Silence", "freeze": "Frozen frames",
         "event_type": "Event", "start": "Start", "end": "End",
         "no_events": "No events were recorded. Check the scan scope and limitations below.",
@@ -78,6 +81,9 @@ _WORDS = {
         "sample_rate": "معدل أخذ العينات", "channels": "القنوات", "lufs": "جهارة الصوت المتكاملة",
         "peak": "الذروة الحقيقية", "lra": "نطاق الجهارة", "target_aspect": "نسبة الأبعاد المستهدفة",
         "target_lufs": "الجهارة المستهدفة", "tolerance": "هامش الجهارة",
+        "subtitle_count": "عدّ الحروف وسرعة الترجمة",
+        "caption_codepoints": "نقاط ترميز Unicode",
+        "caption_marks_ignored": "من غير عدّ علامات التشكيل المركّبة",
         "black": "إطارات معتمة أو سوداء", "silence": "صمت", "freeze": "ثبات الصورة",
         "event_type": "الحدث", "start": "البداية", "end": "النهاية",
         "no_events": "لا توجد أحداث مسجلة. راجع نطاق الفحص وحدود التحليل أدناه.",
@@ -377,6 +383,11 @@ def _notes(value: Any) -> list[Any]:
     return list(value) if isinstance(value, (tuple, list)) else [value]
 
 
+def _caption_rule(profile: dict, words: dict) -> str:
+    return words["caption_marks_ignored" if profile.get("subtitle_count_mode") == "ignore-combining-marks"
+                 else "caption_codepoints"]
+
+
 def render_html(report: dict, language: str = "ar") -> str:
     """Return a complete self-contained, script-free HTML report.
 
@@ -406,6 +417,7 @@ def render_html(report: dict, language: str = "ar") -> str:
         (words["target_lufs"], _unit(profile.get("target_lufs"), "LUFS", words)),
         (words["tolerance"], _unit(profile.get("loudness_tolerance_lu"), "LU", words)),
         (words["heuristic"], analysis.get("heuristic")),
+        *([(words["subtitle_count"], _caption_rule(profile, words))] if report.get("subtitles") is not None else []),
     ], words)
 
     check_rows = []
@@ -513,6 +525,8 @@ def render_markdown(report: dict, language: str = "ar") -> str:
         (words["size"], _size(source.get("size_bytes"), words)),
         (words["scope"], _scope(analysis, words)),
     ]
+    if report.get("subtitles") is not None:
+        overview.append((words["subtitle_count"], _caption_rule(profile, words)))
     lines.extend(f'- **{label}:** {md(value)}' for label, value in overview)
     lines.extend(["", " · ".join(f'{words[key]}: **{counts[key]}**' for key in ("pass", "warn", "fail", "info")), "",
                   f'## {words["checks"]}', ""])

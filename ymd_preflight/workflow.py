@@ -149,6 +149,10 @@ def _compatibility(report: dict) -> tuple[tuple, float, float | None]:
     if any(not isinstance(engines.get(name), str) or engines.get(name) in ("", "unavailable")
            for name in ("ffmpeg", "ffprobe")):
         raise ValueError("The scan engine versions could not be verified.")
+    # A pre-setting report used the documented legacy code-point count.
+    profile = {"subtitle_count_mode": "codepoints", **profile}
+    if subtitles is None:
+        profile["subtitle_count_mode"] = "codepoints"
     settings = (schema, version, profile, engines, _stream_index(video, "video"), _stream_index(audio, "audio"),
                 _subtitle_scope(subtitles))
     return settings, duration, picture_duration
@@ -268,6 +272,8 @@ def compare_reports(before: dict, after: dict, *, unchanged_cut: bool,
         raise ValueError("Use a matching tolerance of at most 0.5 seconds.")
     params_before, duration_before, picture_before = _compatibility(before)
     params_after, duration_after, picture_after = _compatibility(after)
+    if params_before[2]["subtitle_count_mode"] != params_after[2]["subtitle_count_mode"]:
+        raise ValueError("Use the same subtitle character-count rule in both scans before comparing.")
     if params_before != params_after:
         raise ValueError("Reports must use the same tool/engine versions, profile, and selected stream coverage.")
     if abs(duration_before - duration_after) > 0.15 or (picture_before is None) != (picture_after is None) or (

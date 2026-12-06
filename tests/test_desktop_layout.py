@@ -1,5 +1,6 @@
 """Opt-in real Tk test at the advertised minimum window size."""
 import os
+from pathlib import Path
 import shutil
 import tempfile
 import time
@@ -119,3 +120,62 @@ class DesktopLayoutTests(unittest.TestCase):
             root.update()
             self.assertFalse(button("Back to frame").winfo_ismapped())
             self.assertEqual(rows.set(untimed, "decision"), "Open")
+
+
+    def test_editor_can_choose_count_rule_for_own_external_captions(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from scripts.desktop import Desktop, SAMPLE
+        from ymd_preflight.report import render_html
+
+        with tempfile.TemporaryDirectory() as storage, patch.dict(
+            os.environ, {"LOCALAPPDATA": storage, "XDG_DATA_HOME": storage}
+        ):
+            root = tk.Tk()
+            self.addCleanup(root.destroy)
+            app = Desktop(root)
+            srt = Path(storage) / "عربي.srt"
+            srt.write_text("1\n00:00:00,000 --> 00:00:00,800\nمُرَاجَعَةُ الفِيدْيُو\n", encoding="utf-8")
+            app.set_video(SAMPLE / "synthetic-review.mp4")
+            with patch("scripts.desktop.filedialog.askopenfilename", return_value=str(srt)):
+                app.pick(True)
+
+            def until(check, deadline=15):
+                end = time.monotonic() + deadline
+                while time.monotonic() < end:
+                    root.update()
+                    result = check()
+                    if result:
+                        return result
+                    time.sleep(.025)
+                self.fail("Timed out waiting for the real UI")
+
+            def walk(parent):
+                for child in parent.winfo_children():
+                    yield child
+                    yield from walk(child)
+
+            def scan():
+                app.report_data = None
+                app.run()
+                return until(lambda: app.report_data if app.process is None else None)
+
+            before = scan()
+            self.assertEqual(before["profile"]["subtitle_count_mode"], "codepoints")
+            self.assertIn("srt_high_cps", [i["code"] for i in before["subtitles"]["issues"]])
+
+            app.choose_tracks()
+            checkbox = until(lambda: next((w for w in walk(root) if isinstance(w, ttk.Checkbutton)
+                                          and "Ignore attached marks" in w.cget("text")), None))
+            checkbox.invoke()
+            apply = next(w for w in walk(root) if isinstance(w, tk.Button) and
+                         w.cget("text") == "Use selected tracks")
+            apply.invoke()
+            after = scan()
+            self.assertEqual(after["profile"]["subtitle_count_mode"], "ignore-combining-marks")
+            self.assertEqual(after["subtitles"]["issues"], [])
+            self.assertEqual(after["events"], before["events"])
+            self.assertTrue(srt.is_file())
+            self.assertIn("Attached nonspacing marks excluded", render_html(after, "en"))
+            self.assertIn("من غير عدّ علامات التشكيل المركّبة", render_html(after, "ar"))

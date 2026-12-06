@@ -432,7 +432,8 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
 
         limits = {"duration_seconds": (video_end or duration) if video else None,
                   "max_chars_per_line": profile.max_subtitle_chars_per_line,
-                  "max_cps": profile.max_subtitle_cps, "max_lines": profile.max_subtitle_lines}
+                  "max_cps": profile.max_subtitle_cps, "max_lines": profile.max_subtitle_lines,
+                  "count_mode": profile.subtitle_count_mode}
         if chosen_subtitle is not None:
             decoded_srt = _embedded_srt(path, subtitle_stream, timeout)
             subtitle_result = audit_srt_text(decoded_srt, f"Embedded stream #{subtitle_stream}", **limits)

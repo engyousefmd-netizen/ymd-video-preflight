@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import tempfile
 
 from . import __version__
 from .core import AnalysisError, analyze
-from .profiles import BUILTINS, load_profile
+from .profiles import BUILTINS, SUBTITLE_COUNT_MODES, load_profile
 from .report import render_html, render_markdown
 
 
@@ -26,6 +27,8 @@ def parser() -> argparse.ArgumentParser:
     captions.add_argument("--srt", type=Path, help="Optional UTF-8 SRT captions.")
     captions.add_argument("--subtitle-stream", type=int, metavar="INDEX",
                           help="Supported embedded text subtitle stream container index (see ffprobe).")
+    p.add_argument("--subtitle-count-mode", choices=SUBTITLE_COUNT_MODES,
+                   help="Optional reading-speed and line-length counting rule; the default counts code points.")
     p.add_argument("--language", choices=["ar", "en"], default="ar")
     p.add_argument("--metadata-only", action="store_true", help="Skip full decode, event and loudness checks; report stays incomplete.")
     p.add_argument("--timeout", type=float, default=300, help="Full-scan timeout in seconds (default: 300).")
@@ -97,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         profile = load_profile(args.profile, args.profile_json)
+        if args.subtitle_count_mode is not None:
+            profile = replace(profile, subtitle_count_mode=args.subtitle_count_mode)
         protected = tuple(p for p in [args.input, args.srt, args.profile_json] if p is not None)
         _report_targets(args.output, args.overwrite, protected)
         selection = {key: getattr(args, key) for key in ("audio_stream", "subtitle_stream")

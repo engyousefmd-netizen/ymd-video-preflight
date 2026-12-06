@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Offer an opt-in caption reading count that excludes attached nonspacing marks. The old code-point threshold remains the default and comparisons guard against mixed rules.
+
 - Keep the decision column and playback clock visible in narrow review windows.
 
 ## 0.2.2 — 2026-12-06

@@ -44,6 +44,24 @@ class SubtitleAuditTests(unittest.TestCase):
         path = self.write_srt("1\n00:00:00,000 --> 00:00:01,000\n<b>&amp;</b>\n")
         self.assertEqual(audit_srt(path, None, 1, 1)["issues"], [])
 
+    def test_optional_counting_rule_does_not_duplicate_arabic_vowel_marks(self):
+        path = self.write_srt("1\n00:00:00,000 --> 00:00:00,800\nمُرَاجَعَةُ الفِيدْيُو\n")
+        original = path.read_bytes()
+        legacy = audit_srt(path, .5, max_chars_per_line=18)
+        marks = audit_srt(path, .5, max_chars_per_line=18, count_mode="ignore-combining-marks")
+        self.assertEqual(self.codes(legacy), ["srt_beyond_video", "srt_line_too_long", "srt_high_cps"])
+        self.assertEqual(self.codes(marks), ["srt_beyond_video"])
+        self.assertEqual(marks["issues"][0], legacy["issues"][0])
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_combining_rule_matches_composed_latin_and_keeps_a_detached_mark(self):
+        supported = ("é", "e\u0301", "\u0301")
+        for part in supported:
+            with self.subTest(part=part):
+                path = self.write_srt(f"1\n00:00:00,000 --> 00:00:01,000\n{part}\n")
+                result = audit_srt(path, 1, 1, .5, count_mode="ignore-combining-marks")
+                self.assertEqual(self.codes(result), ["srt_high_cps"])
+
     def test_فترة_صفرية_او_سالبة_لا_تسبب_قسمة_على_صفر(self):
         path = self.write_srt(
             "1\n00:00:01,000 --> 00:00:01,000\nأول\n\n"
