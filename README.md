@@ -33,6 +33,8 @@ Get FFmpeg from [the official download page](https://ffmpeg.org/download.html). 
 
 ## Quick start
 
+**First time?** Try the included sample from the extracted repository: `python3 scripts/try_demo.py` on macOS/Linux, or `py scripts/try_demo.py` on Windows. Add `--language ar` for Arabic. It prints the path to an offline HTML report, writes to a new folder on each run, and never touches the sample files.
+
 From the extracted project directory, no package installation is necessary:
 
 ```bash

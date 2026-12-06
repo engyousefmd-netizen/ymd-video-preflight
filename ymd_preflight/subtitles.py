@@ -44,22 +44,22 @@ def audit_srt(
     path = Path(path)
     result = {"file": path.name, "cue_count": 0, "issues": []}
 
-    def issue(code: str, severity: str, cue: int | None, message: str) -> None:
+    def issue(code: str, severity: str, cue: int | None, message: str, ar: str) -> None:
         result["issues"].append(
-            {"code": code, "severity": severity, "cue": cue, "message": message}
+            {"code": code, "severity": severity, "cue": cue, "message": message, "message_ar": ar}
         )
 
     def too_large() -> dict:
         issue(
             "srt_too_large", "fail", None,
-            "Subtitle file exceeds the 10 MiB (10,485,760 bytes) limit.",
+            "Subtitle file exceeds the 10 MiB (10,485,760 bytes) limit.", "ملف الترجمة يتجاوز الحد: 10 ميبي بايت.",
         )
         return result
 
     try:
         file_stat = path.stat()
         if not stat.S_ISREG(file_stat.st_mode):
-            issue("srt_read_error", "fail", None, "Subtitle path is not a regular file.")
+            issue("srt_read_error", "fail", None, "Subtitle path is not a regular file.", "مسار الترجمة لا يشير إلى ملف عادي.")
             return result
         if file_stat.st_size > MAX_FILE_BYTES:
             return too_large()
@@ -67,12 +67,12 @@ def audit_srt(
         with path.open("rb") as source:
             raw = source.read(MAX_FILE_BYTES + 1)
     except FileNotFoundError:
-        issue("srt_file_missing", "fail", None, "Subtitle file was not found.")
+        issue("srt_file_missing", "fail", None, "Subtitle file was not found.", "ملف الترجمة غير موجود.")
         return result
     except OSError as exc:
         issue(
             "srt_read_error", "fail", None,
-            f"Could not read subtitle file ({type(exc).__name__}).",
+            f"Could not read subtitle file ({type(exc).__name__}).", f"تعذّرت قراءة ملف الترجمة ({type(exc).__name__}).",
         )
         return result
 
@@ -83,13 +83,13 @@ def audit_srt(
     except UnicodeDecodeError:
         issue(
             "srt_encoding", "fail", None,
-            "Subtitle file is not valid UTF-8; save it as UTF-8 or UTF-8 with BOM.",
+            "Subtitle file is not valid UTF-8; save it as UTF-8 or UTF-8 with BOM.", "ترميز ملف الترجمة غير صالح؛ احفظه بترميز UTF-8.",
         )
         return result
 
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
-        issue("srt_empty", "fail", None, "Subtitle file contains no cues.")
+        issue("srt_empty", "fail", None, "Subtitle file contains no cues.", "ملف الترجمة لا يحتوي على مقاطع.")
         return result
 
     blocks = [block for block in _BLOCK_BREAK.split(text.strip("\n")) if block.strip()]
@@ -108,21 +108,21 @@ def audit_srt(
             try:
                 cue = int(first)
             except ValueError:
-                issue("srt_invalid_index", "fail", cue, "Cue index is too large to parse.")
+                issue("srt_invalid_index", "fail", cue, "Cue index is too large to parse.", "رقم مقطع الترجمة أكبر من الحد المدعوم.")
             else:
                 if cue < 1:
-                    issue("srt_invalid_index", "fail", cue, "Cue index must be positive.")
+                    issue("srt_invalid_index", "fail", cue, "Cue index must be positive.", "رقم المقطع لازم يكون موجب.")
         elif "-->" in first or re.match(r"\d{2}:", first, re.ASCII):
             timing_index = 0
             issue(
                 "srt_missing_index", "warn", cue,
-                "Cue index is missing; the block position is used for reporting.",
+                "Cue index is missing; the block position is used for reporting.", "رقم المقطع غير موجود؛ استخدمنا ترتيبه في الملف.",
             )
         else:
-            issue("srt_invalid_index", "fail", cue, "Cue index is missing or malformed.")
+            issue("srt_invalid_index", "fail", cue, "Cue index is missing or malformed.", "رقم المقطع ناقص أو مكتوب بصيغة غير صحيحة.")
 
         if timing_index >= len(lines):
-            issue("srt_missing_timestamp", "fail", cue, "Cue has no timing line.")
+            issue("srt_missing_timestamp", "fail", cue, "Cue has no timing line.", "المقطع مفيهوش سطر توقيت.")
             continue
 
         timing_line = lines[timing_index].strip()
@@ -135,7 +135,7 @@ def audit_srt(
             )
             issue(
                 code, "fail", cue,
-                "Expected a timing line in hh:mm:ss,mmm --> hh:mm:ss,mmm format.",
+                "Expected a timing line in hh:mm:ss,mmm --> hh:mm:ss,mmm format.", "صيغة التوقيت المطلوبة: hh:mm:ss,mmm --> hh:mm:ss,mmm.",
             )
             continue
 
@@ -145,13 +145,13 @@ def audit_srt(
         if not valid_interval:
             issue(
                 "srt_invalid_interval", "fail", cue,
-                "Cue end time must be later than its start time.",
+                "Cue end time must be later than its start time.", "وقت النهاية لازم يكون بعد البداية.",
             )
         else:
             if previous_start is not None and start_ms < previous_start:
                 issue(
                     "srt_out_of_order", "warn", cue,
-                    f"Cue starts before the preceding cue {previous_cue}.",
+                    f"Cue starts before the preceding cue {previous_cue}.", f"المقطع يبدأ قبل المقطع السابق رقم {previous_cue}.",
                 )
             previous_start, previous_cue = start_ms, cue
             intervals.append((start_ms, end_ms, cue, position))
@@ -160,7 +160,7 @@ def audit_srt(
             issue(
                 "srt_beyond_video", "warn", cue,
                 f"Cue ends at {end_ms / 1000:.3f}s, beyond the video duration "
-                f"of {duration_seconds:.3f}s.",
+                f"of {duration_seconds:.3f}s.", f"المقطع ينتهي عند {end_ms / 1000:.3f} ثانية بعد نهاية الصورة عند {duration_seconds:.3f} ثانية.",
             )
 
         visible_lines = [
@@ -168,18 +168,18 @@ def audit_srt(
             for line in lines[timing_index + 1:]
         ]
         if not any(line.strip() for line in visible_lines):
-            issue("srt_empty_text", "warn", cue, "Cue has no visible subtitle text.")
+            issue("srt_empty_text", "warn", cue, "Cue has no visible subtitle text.", "مفيش نص ظاهر في المقطع.")
         if len(visible_lines) > max_lines:
             issue(
                 "srt_too_many_lines", "warn", cue,
-                f"Cue has {len(visible_lines)} lines; the configured limit is {max_lines}.",
+                f"Cue has {len(visible_lines)} lines; the configured limit is {max_lines}.", f"المقطع فيه {len(visible_lines)} سطور؛ الحد المضبوط {max_lines}.",
             )
         for line_number, line in enumerate(visible_lines, 1):
             if len(line) > max_chars_per_line:
                 issue(
                     "srt_line_too_long", "warn", cue,
                     f"Text line {line_number} has approximately {len(line)} characters; "
-                    f"the configured limit is {max_chars_per_line}.",
+                    f"the configured limit is {max_chars_per_line}.", f"السطر {line_number} طوله حوالي {len(line)} حرف؛ الحد المضبوط {max_chars_per_line}.",
                 )
 
         if valid_interval:
@@ -189,7 +189,7 @@ def audit_srt(
                 issue(
                     "srt_high_cps", "warn", cue,
                     f"Reading speed is approximately {cps:.1f} characters/second; "
-                    f"the configured limit is {max_cps:g}.",
+                    f"the configured limit is {max_cps:g}.", f"سرعة القراءة حوالي {cps:.1f} حرف/ث؛ الحد المضبوط {max_cps:g}.",
                 )
 
     # Sort chronologically to avoid treating merely out-of-order, disjoint cues
@@ -198,7 +198,7 @@ def audit_srt(
     active_cue: int | None = None
     for start_ms, end_ms, cue, position in sorted(intervals, key=lambda item: (item[0], item[3])):
         if start_ms < active_end:
-            issue("srt_overlap", "warn", cue, f"Cue overlaps cue {active_cue}.")
+            issue("srt_overlap", "warn", cue, f"Cue overlaps cue {active_cue}.", f"المقطع بيتداخل مع المقطع رقم {active_cue}.")
         if end_ms > active_end:
             active_end, active_cue = end_ms, cue
 
