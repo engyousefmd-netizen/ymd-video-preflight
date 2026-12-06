@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from ymd_preflight.core import analyze, sha256_file
-from ymd_preflight.review import context_bounds, context_clip, findings, preview_frame
+from ymd_preflight.review import context_bounds, context_clip, display_finding_detail, findings, preview_frame
 
 
 class ReviewLogicTests(unittest.TestCase):
@@ -25,6 +25,10 @@ class ReviewLogicTests(unittest.TestCase):
         self.assertEqual(set(result[0].kind.split(" + ")), {"Black", "Silence", "Freeze"})
         self.assertEqual((result[2].start, result[2].cue), (7, 3))
         self.assertEqual(len(report["events"]["freeze"]), 2)
+        self.assertIn("Mostly dark", display_finding_detail(result[0]))
+        self.assertIn("title", display_finding_detail(result[0]))
+        self.assertEqual(result[0].detail, "Review this interval; the edit may be intentional.")
+        self.assertEqual(display_finding_detail(result[1]), result[1].detail)
 
     def test_context_respects_file_boundaries(self):
         self.assertEqual(context_bounds(1, 8), (0, 4))

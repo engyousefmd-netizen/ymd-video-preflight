@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain that black alerts cover mostly dark frames too. Keep thresholds and existing saved review decisions unchanged.
+
 - Keep the review controls and frame visible at the minimum window size, including during inline playback.
 
 ## 0.2.1 — 2026-12-06

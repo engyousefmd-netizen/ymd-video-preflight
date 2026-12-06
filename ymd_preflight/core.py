@@ -396,10 +396,15 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
                 add("decode_integrity", "fail", "Decode integrity", "Decoder reported corrupt or invalid data; review the source.", len(decode_errors), ar="رصد فك الترميز بيانات تالفة أو غير صالحة؛ راجع الملف المصدر.")
             else:
                 add("decode_integrity", "pass", "Decode integrity", "No recognized decode-error messages were found; this is not a proof of flawless media.", ar="لم تُرصد رسائل أخطاء معروفة في فك الترميز؛ ده لا يضمن خلو الملف من كل المشاكل.")
-            for key, label in [("black", "Black segments"), ("silence", "Silence segments"), ("freeze", "Static/frozen segments")]:
+            for key, label in [("black", "Mostly dark / black segments"), ("silence", "Silence segments"), ("freeze", "Static/frozen segments")]:
                 if (key == "silence" and not audio) or (key != "silence" and not video):
                     continue
                 count = len(events[key])
+                if key == "black" and count:
+                    add("black_events", "warn", label,
+                        f"{count} interval(s) met the dark-picture threshold. Check titles, fades, and dark shots before treating a cue as a defect.",
+                        count, ar=f"عدد المقاطع عند حد الإظلام: {count}. راجع العناوين والتلاشي واللقطات المعتمة قبل اعتبار أي تنبيه خطأ.")
+                    continue
                 add(key + "_events", "warn" if count else "pass", label,
                     f"{count} interval(s) above the configured threshold. Review intentional pauses, fades and stills." if count else "No intervals above the configured threshold were reported.", count, ar=f"عدد المقاطع فوق الحد: {count}. راجع التوقيتات؛ قد تكون مقصودة." if count else "لم تُرصد مقاطع تتجاوز الحد المضبوط.")
             if audio:

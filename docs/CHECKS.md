@@ -3,7 +3,7 @@
 | Check | Method | Interpretation |
 | --- | --- | --- |
 | Metadata | ffprobe selected primary streams | Encoded size, displayed orientation/SAR, average frame rate, codecs and duration |
-| Black | FFmpeg `blackdetect` | Mostly black pictures meeting the configured pixel/area/duration thresholds |
+| Black | FFmpeg `blackdetect` | Mostly dark pictures meeting configured pixel/area/duration thresholds; [titles/fades can trigger a cue](OPEN_FOOTAGE_QA.md) |
 | Silence | FFmpeg `silencedetect` | Combined audio below the configured noise floor for the configured duration |
 | Freeze | FFmpeg `freezedetect` | Picture changes below the configured threshold, including intentional stills |
 | Loudness | FFmpeg `loudnorm`, **input** statistics | Integrated LUFS, true peak and loudness range; original file is not normalized |

@@ -80,6 +80,15 @@ def findings(report: dict) -> list[Finding]:
     return sorted(rows, key=lambda row: (row.start is None, row.start or 0.0))
 
 
+def display_finding_detail(finding: Finding) -> str:
+    """Explain heuristic cues without changing the saved review identity."""
+    if finding.identity == "event-picture" or (finding.identity or "").startswith("event-audio-"):
+        if "Black" in finding.kind.split(" + "):
+            return ("Mostly dark under the selected threshold. Check for a title, fade, dark shot "
+                    "or an unintended black insert.")
+    return finding.detail
+
+
 def clamp_time(seconds: float, duration: float | None) -> float:
     if not math.isfinite(seconds) or seconds < 0:
         raise ValueError("Review time must be finite and nonnegative.")
