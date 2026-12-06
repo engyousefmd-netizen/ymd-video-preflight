@@ -108,6 +108,19 @@ class EventParserTests(unittest.TestCase):
         self.assertEqual(core.parse_events(log, 10, self.profile),
                          {"black": [], "silence": [], "freeze": []})
 
+    def test_stream_specific_bounds_reconcile_clamped_event_lengths(self):
+        log = ("black_start:-0.1 black_end:4 black_duration:4.1\n"
+               "freeze_start:0.5\n"
+               "silence_start:1\nsilence_end:4\n")
+        events = core.parse_events(log, 4.0, self.profile, video_end=2, audio_end=3)
+        self.assertEqual(events["black"], [{"start": 0, "end": 2, "duration": 2}])
+        self.assertEqual(events["freeze"][0]["duration"], 1.5)
+        self.assertEqual(events["silence"][0]["duration"], 2)
+
+    def test_out_of_range_events_are_ignored_not_serialized(self):
+        events = core.parse_events("black_start:1e999 black_end:1e999 black_duration:4", 5, self.profile)
+        self.assertEqual(events["black"], [])
+
     def test_black_parser_handles_ffmpeg_scientific_timestamps(self):
         log = "[blackdetect] black_start:1e-2 black_end:5.1e-1 black_duration:5e-1"
         self.assertEqual(core.parse_events(log, 1, self.profile)["black"],

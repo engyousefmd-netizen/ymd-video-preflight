@@ -17,16 +17,16 @@ Only analyze media you own, are licensed to use, or have explicit permission to 
 macOS / Linux:
 
 ```bash
-python3 -m ymd_preflight "examples/media/synthetic-review.mp4" --profile vertical-social --srt "examples/media/captions.srt" --output "reports/beta-demo" --language ar --fail-on never
+python3 scripts/try_demo.py
 ```
 
 Windows (PowerShell):
 
 ```powershell
-py -m ymd_preflight "examples/media/synthetic-review.mp4" --profile vertical-social --srt "examples/media/captions.srt" --output "reports/beta-demo" --language ar --fail-on never
+py scripts/try_demo.py
 ```
 
-4. Open `reports/beta-demo/report.html` locally. The sample intentionally contains a black interval, an audio pause, still frames and SRT problems. Detection times may differ slightly with FFmpeg versions.
+4. Open the `report.html` path printed by the demo. Add `--language ar` for Arabic. The sample intentionally contains a black interval, an audio pause, still frames and SRT problems. Detection times may differ slightly with FFmpeg versions.
 5. Optionally test one *authorized* real video using a different output directory. Judge which findings actually help and which are intentional edits. `--fail-on never` does not suppress operational errors (exit 2).
 
 ## How to report useful findings
@@ -55,7 +55,7 @@ Project tracking: [independent field-testing issue #1](https://github.com/engyou
 
 1. استخدم فيديو تملكه أو مسموح لك باختباره فقط. ممنوع رفع فيديوهات العملاء أو أي بيانات حساسة على GitHub.
 2. نزّل المشروع وفك الضغط. ثبّت Python وFFmpeg/ffprobe. في Windows استخدم أمر `py`، وفي macOS/Linux استخدم `python3`.
-3. شغّل أمر النسخة التجريبية بالأعلى وافتح `reports/beta-demo/report.html`.
+3. شغّل أمر التجربة بالأعلى مع `--language ar` وافتح مسار `report.html` اللي هيظهر لك.
 4. التقرير المصطنع فيه سواد وصمت وثبات صورة ومشكلات ترجمة مقصودة؛ الهدف اختبار الفحوص، مش الحكم على جودة فيديو حقيقي.
 5. جرّب فيديو مسموح لك باستخدامه، وقارن التنبيهات بالأحداث المقصودة في المونتاج.
 6. [ابعت ملاحظاتك عبر GitHub Issues](https://github.com/engyousefmd-netizen/ymd-video-preflight/issues/new/choose): نوع الفيديو بشكل عام، نظام التشغيل، إصدار FFmpeg، التوقيتات، أي نتيجة مفيدة أو إنذار خاطئ — **من غير الفيديو الأصلي أو أسماء العملاء**.

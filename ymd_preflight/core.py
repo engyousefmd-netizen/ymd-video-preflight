@@ -99,6 +99,29 @@ def choose_stream(streams: list[dict], kind: str):
     return next((s for s in matches if s.get("disposition", {}).get("default")), matches[0] if matches else None)
 
 
+def _positive(value) -> float | None:
+    number = finite_float(value)
+    return number if number is not None and number > 0 else None
+
+
+def _stream_timing(stream: dict) -> dict:
+    duration = _positive(stream.get("duration"))
+    if duration is None:
+        ticks = _positive(stream.get("duration_ts"))
+        base = _positive(rational(stream.get("time_base")))
+        if ticks is not None and base is not None:
+            duration = _positive(ticks * base)
+    return {"duration_seconds": duration,
+            "start_time_seconds": finite_float(stream.get("start_time"))}
+
+
+def _stream_end(stream: dict | None, format_start: float) -> float | None:
+    if not stream or stream["duration_seconds"] is None:
+        return None
+    start = stream["start_time_seconds"]
+    return _positive(stream["duration_seconds"] + (start - format_start if start is not None else 0))
+
+
 def summarize_video(stream: dict | None) -> dict | None:
     if stream is None:
         return None
@@ -118,7 +141,7 @@ def summarize_video(stream: dict | None) -> dict | None:
             "fps": rational(stream.get("avg_frame_rate"), rational(stream.get("r_frame_rate"))),
             "pixel_format": stream.get("pix_fmt"), "rotation_degrees": rotation,
             "sample_aspect_ratio": sar, "stream_index": stream.get("index"),
-            "duration_seconds": finite_float(stream.get("duration"))}
+            **_stream_timing(stream)}
 
 
 def summarize_audio(stream: dict | None) -> dict | None:
@@ -127,39 +150,47 @@ def summarize_audio(stream: dict | None) -> dict | None:
     return {"codec": stream.get("codec_name", "unknown"),
             "sample_rate": finite_float(stream.get("sample_rate")), "channels": stream.get("channels"),
             "integrated_lufs": None, "true_peak_dbfs": None, "loudness_range_lu": None,
-            "stream_index": stream.get("index"), "duration_seconds": finite_float(stream.get("duration"))}
+            "stream_index": stream.get("index"), **_stream_timing(stream)}
 
 
 _NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 
 
-def parse_events(log: str, duration: float | None, profile: Profile) -> dict:
+def parse_events(log: str, duration: float | None, profile: Profile, *,
+                 video_end: float | None = None, audio_end: float | None = None) -> dict:
     events = {"black": [], "silence": [], "freeze": []}
+    video_limit = video_end if video_end is not None else duration
+    audio_limit = audio_end if audio_end is not None else duration
+
+    def add(kind, start, end, minimum, *, limit, inferred=False):
+        start = max(0.0, start)
+        end = min(end, limit) if limit is not None else end
+        length = end - start
+        if math.isfinite(start) and math.isfinite(end) and length > 0 and length + 0.001 >= minimum:
+            span = {"start": round(start, 4), "end": round(end, 4), "duration": round(length, 4)}
+            if inferred:
+                span["open_at_end"] = True
+            events[kind].append(span)
+
     for match in re.finditer(rf"black_start:({_NUMBER})\s+black_end:({_NUMBER})\s+black_duration:({_NUMBER})", log):
-        start, end, length = map(float, match.groups())
-        if length + 0.001 >= profile.black_min_seconds:
-            events["black"].append({"start": max(0, start), "end": end, "duration": length})
-    for kind, prefix, min_duration in [
-        ("silence", "silence", profile.silence_min_seconds),
-        ("freeze", "freeze", profile.freeze_min_seconds),
+        start, end, _ = map(float, match.groups())
+        add("black", start, end, profile.black_min_seconds, limit=video_limit)
+    for kind, min_duration, limit in [
+        ("silence", profile.silence_min_seconds, audio_limit),
+        ("freeze", profile.freeze_min_seconds, video_limit),
     ]:
         start = None
-        for match in re.finditer(rf"\b{prefix}_(start|end)\s*[:=]\s*({_NUMBER})", log):
-            event, value = match.group(1), float(match.group(2))
+        for match in re.finditer(rf"\b{kind}_(start|end)\s*[:=]\s*({_NUMBER})", log):
+            event, value = match.group(1), finite_float(match.group(2))
+            if value is None:
+                continue
             if event == "start":
-                start = max(0.0, value)
+                start = value
             elif start is not None:
-                end = min(value, duration) if duration is not None else value
-                if end - start + 0.001 >= min_duration:
-                    events[kind].append({"start": start, "end": end, "duration": end - start})
+                add(kind, start, value, min_duration, limit=limit)
                 start = None
-        if start is not None and duration is not None and duration - start + 0.001 >= min_duration:
-            events[kind].append({"start": start, "end": duration, "duration": duration - start,
-                                 "open_at_end": True})
-    for spans in events.values():
-        for event in spans:
-            for key in ("start", "end", "duration"):
-                event[key] = round(event[key], 4)
+        if start is not None and limit is not None:
+            add(kind, start, limit, min_duration, limit=limit, inferred=True)
     return events
 
 
@@ -215,99 +246,103 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
     streams = probe.get("streams", [])
     video = summarize_video(choose_stream(streams, "video"))
     audio = summarize_audio(choose_stream(streams, "audio"))
-    durations = [finite_float(probe.get("format", {}).get("duration"))]
-    durations += [s.get("duration_seconds") for s in [video, audio] if s]
-    duration = next((v for v in durations if v is not None and v > 0), None)
+    media_format = probe.get("format") or {}
+    format_start = finite_float(media_format.get("start_time"), 0.0)
+    video_end, audio_end = _stream_end(video, format_start), _stream_end(audio, format_start)
+    duration = _positive(media_format.get("duration")) or max(
+        (end for end in (video_end, audio_end) if end is not None), default=None
+    )
     checks = []
 
-    def add(check_id, status, title, message, value=None):
-        checks.append({"id": check_id, "status": status, "title": title, "message": message, "value": value})
+    def add(check_id, status, title, message, value=None, *, ar):
+        checks.append({"id": check_id, "status": status, "title": title, "message": message,
+                       "value": value, "message_ar": ar})
 
-    add("video_present", "pass" if video else "fail", "Video stream", "Video stream found." if video else "No video stream found.")
-    add("audio_present", "pass" if audio else "warn", "Audio stream", "Audio stream found." if audio else "No audio stream; confirm this is intentional.")
-    add("duration", "pass" if duration is not None else "warn", "Duration", "Duration is readable." if duration else "Duration is unavailable; end-of-file checks are limited.", duration)
+    add("video_present", "pass" if video else "fail", "Video stream", "Video stream found." if video else "No video stream found.", ar="لا يوجد مسار فيديو." if not video else "تم العثور على مسار فيديو.")
+    add("audio_present", "pass" if audio else "warn", "Audio stream", "Audio stream found." if audio else "No audio stream; confirm this is intentional.", ar="تم العثور على مسار صوت." if audio else "لا يوجد مسار صوت؛ تأكد إن ده مقصود.")
+    add("duration", "pass" if duration is not None else "warn", "Duration", "Duration is readable." if duration else "Duration is unavailable; end-of-file checks are limited.", duration, ar="مدة الملف متاحة." if duration else "مدة الملف غير معروفة؛ بعض فحوص نهاية الملف محدودة.")
     if video:
         ratio = video["display_width"] / video["display_height"] if video["display_height"] else None
         expected = profile.expected_aspect_ratio
         if expected is not None:
             good = ratio is not None and abs(ratio / expected - 1) <= profile.aspect_tolerance
             add("aspect_ratio", "pass" if good else "warn", "Display aspect ratio",
-                f"Display ratio {ratio or 0:.4f}; house target {expected:.4f}. Rotation and sample aspect ratio are included.", ratio)
+                f"Display ratio {ratio or 0:.4f}; house target {expected:.4f}. Rotation and sample aspect ratio are included.", ratio, ar=f"نسبة العرض {ratio or 0:.4f}، والمستهدف {expected:.4f} بعد احتساب الدوران ونسبة أبعاد البكسل.")
         short_edge = min(video["width"], video["height"])
         add("resolution", "pass" if short_edge >= profile.min_short_edge else "warn", "Resolution",
-            f"Encoded short edge {short_edge}px; house minimum {profile.min_short_edge}px.", short_edge)
+            f"Encoded short edge {short_edge}px; house minimum {profile.min_short_edge}px.", short_edge, ar=f"الضلع الأقصر {short_edge} بكسل؛ الحد المضبوط {profile.min_short_edge} بكسل.")
         fps = video.get("fps")
         add("frame_rate", "pass" if fps and profile.min_fps <= fps <= profile.max_fps else "warn", "Average frame rate",
-            f"Average frame rate {fps}; expected {profile.min_fps:g}–{profile.max_fps:g} fps. This is not a constant-frame-rate test.", fps)
+            f"Average frame rate {fps}; expected {profile.min_fps:g}–{profile.max_fps:g} fps. This is not a constant-frame-rate test.", fps, ar=f"متوسط الإطارات {fps if fps else 'غير معروف'}؛ النطاق المضبوط {profile.min_fps:g}–{profile.max_fps:g} إطار/ث. لا يقيس ثبات معدل الإطارات.")
         add("video_codec", "pass" if video["codec"] == "h264" else "info", "Video codec",
-            f"Codec: {video['codec']}. H.264 is this tool's general handoff preference; other codecs may be appropriate.", video["codec"])
+            f"Codec: {video['codec']}. H.264 is this tool's general handoff preference; other codecs may be appropriate.", video["codec"], ar=f"الترميز: {video['codec']}. ‏H.264 تفضيل افتراضي، وقد تناسب الترميزات الأخرى التسليم.")
         if video.get("pixel_format") and "yuv420p" not in video["pixel_format"]:
-            add("pixel_format", "info", "Pixel format", "Confirm that the intended player accepts this pixel format.", video["pixel_format"])
+            add("pixel_format", "info", "Pixel format", "Confirm that the intended player accepts this pixel format.", video["pixel_format"], ar="تأكد إن المشغّل المطلوب يدعم تنسيق البكسل ده.")
         if video["rotation_degrees"] not in (0, 90, 180, 270):
-            add("rotation", "warn", "Rotation", "Non-right-angle rotation is present; aspect checks do not model its bounding box.", video["rotation_degrees"])
+            add("rotation", "warn", "Rotation", "Non-right-angle rotation is present; aspect checks do not model its bounding box.", video["rotation_degrees"], ar="زاوية الدوران ليست من مضاعفات 90°؛ فحص الأبعاد لا يحسب إحاطتها.")
     if video and audio:
         vdur, adur = video.get("duration_seconds"), audio.get("duration_seconds")
         if vdur is not None and adur is not None:
             delta = abs(vdur - adur)
             add("av_duration", "warn" if delta > 0.25 else "pass", "Audio/video duration difference",
-                f"Stream duration difference {delta:.3f}s. This does not measure lip-sync.", round(delta, 4))
+                f"Stream duration difference {delta:.3f}s. This does not measure lip-sync.", round(delta, 4), ar=f"فرق مدة المسارين {delta:.3f} ثانية. الفحص لا يقيس تزامن الكلام مع حركة الشفاه.")
 
     events = {"black": [], "silence": [], "freeze": []}
     warnings = []
     complete_scan = False
     versions = {"ffprobe": _version(_binary("ffprobe"))}
     if metadata_only:
-        add("scan_complete", "warn", "Full scan", "Metadata-only mode: picture, silence, loudness and decode checks were not run.")
+        add("scan_complete", "warn", "Full scan", "Metadata-only mode: picture, silence, loudness and decode checks were not run.", ar="فحص البيانات الأساسية فقط: لم يُشغَّل فحص الصورة أو الصمت أو الجهارة أو فك الترميز.")
     elif not (video or audio):
-        add("scan_complete", "fail", "Full scan", "No playable audio/video stream to analyze.")
+        add("scan_complete", "fail", "Full scan", "No playable audio/video stream to analyze.", ar="لا يوجد مسار صوت أو فيديو قابل للتحليل.")
     else:
         try:
             log, versions["ffmpeg"] = scan_media(path, video, audio, profile, timeout)
-            events = parse_events(log, duration, profile)
+            events = parse_events(log, duration, profile, video_end=video_end, audio_end=audio_end)
             complete_scan = True
-            add("scan_complete", "pass", "Full scan", "FFmpeg finished reading the selected streams.")
+            add("scan_complete", "pass", "Full scan", "FFmpeg finished reading the selected streams.", ar="اكتملت قراءة المسارات المختارة.")
             decode_errors = re.findall(r"(?im)^.*(?:error while decoding|invalid data found|corrupt(?:ed)? (?:frame|packet)|decode_slice_header error).*$", log)
             if decode_errors:
-                add("decode_integrity", "fail", "Decode integrity", "Decoder reported corrupt or invalid data; review the source.", len(decode_errors))
+                add("decode_integrity", "fail", "Decode integrity", "Decoder reported corrupt or invalid data; review the source.", len(decode_errors), ar="رصد فك الترميز بيانات تالفة أو غير صالحة؛ راجع الملف المصدر.")
             else:
-                add("decode_integrity", "pass", "Decode integrity", "No recognized decode-error messages were found; this is not a proof of flawless media.")
+                add("decode_integrity", "pass", "Decode integrity", "No recognized decode-error messages were found; this is not a proof of flawless media.", ar="لم تُرصد رسائل أخطاء معروفة في فك الترميز؛ ده لا يضمن خلو الملف من كل المشاكل.")
             for key, label in [("black", "Black segments"), ("silence", "Silence segments"), ("freeze", "Static/frozen segments")]:
                 if (key == "silence" and not audio) or (key != "silence" and not video):
                     continue
                 count = len(events[key])
                 add(key + "_events", "warn" if count else "pass", label,
-                    f"{count} interval(s) above the configured threshold. Review intentional pauses, fades and stills." if count else "No intervals above the configured threshold were reported.", count)
+                    f"{count} interval(s) above the configured threshold. Review intentional pauses, fades and stills." if count else "No intervals above the configured threshold were reported.", count, ar=f"عدد المقاطع فوق الحد: {count}. راجع التوقيتات؛ قد تكون مقصودة." if count else "لم تُرصد مقاطع تتجاوز الحد المضبوط.")
             if audio:
                 measurements = parse_loudness(log)
                 audio.update(measurements)
                 loudness, peak = audio.get("integrated_lufs"), audio.get("true_peak_dbfs")
                 if loudness is None:
-                    add("loudness", "warn", "Integrated loudness", "No finite loudness reading; the audio may be silent or too short.")
+                    add("loudness", "warn", "Integrated loudness", "No finite loudness reading; the audio may be silent or too short.", ar="تعذّر قياس الجهارة؛ قد يكون الصوت صامتًا أو قصيرًا.")
                 else:
                     good = abs(loudness - profile.target_lufs) <= profile.loudness_tolerance_lu
                     add("loudness", "pass" if good else "warn", "Integrated loudness",
-                        f"Measured {loudness:.2f} LUFS; house target {profile.target_lufs:g} ± {profile.loudness_tolerance_lu:g} LU.", loudness)
+                        f"Measured {loudness:.2f} LUFS; house target {profile.target_lufs:g} ± {profile.loudness_tolerance_lu:g} LU.", loudness, ar=f"القياس {loudness:.2f} LUFS؛ المستهدف {profile.target_lufs:g} ± {profile.loudness_tolerance_lu:g} LU.")
                 if peak is not None:
                     add("true_peak", "warn" if peak > profile.max_true_peak_dbfs else "pass", "True peak",
-                        f"Measured {peak:.2f} dBTP; house ceiling {profile.max_true_peak_dbfs:g} dBTP.", peak)
+                        f"Measured {peak:.2f} dBTP; house ceiling {profile.max_true_peak_dbfs:g} dBTP.", peak, ar=f"القياس {peak:.2f} dBTP؛ السقف المضبوط {profile.max_true_peak_dbfs:g} dBTP.")
                 else:
-                    add("true_peak", "warn", "True peak", "No finite true-peak measurement is available.")
+                    add("true_peak", "warn", "True peak", "No finite true-peak measurement is available.", ar="تعذّر قياس الذروة الحقيقية للصوت.")
         except AnalysisError as exc:
             warnings.append(str(exc))
-            add("scan_complete", "fail", "Full scan", str(exc))
+            add("scan_complete", "fail", "Full scan", str(exc), ar="الفحص الكامل لم يكتمل. راجع رسالة المحرك في قسم ملاحظات التحليل.")
 
     subtitle_result = None
     if subtitles is not None:
         from .subtitles import audit_srt
-        subtitle_result = audit_srt(Path(subtitles), duration,
+        subtitle_result = audit_srt(Path(subtitles), (video_end or duration) if video else None,
                                     max_chars_per_line=profile.max_subtitle_chars_per_line,
                                     max_cps=profile.max_subtitle_cps, max_lines=profile.max_subtitle_lines)
         issues = subtitle_result.get("issues", [])
         severity = "fail" if any(i.get("severity") == "fail" for i in issues) else "warn" if issues else "pass"
-        add("subtitles", severity, "SRT captions", f"{subtitle_result.get('cue_count', 0)} cues; {len(issues)} issue(s).", len(issues))
+        add("subtitles", severity, "SRT captions", f"{subtitle_result.get('cue_count', 0)} cues; {len(issues)} issue(s).", len(issues), ar=f"عدد المقاطع النصية: {subtitle_result.get('cue_count', 0)}؛ الملاحظات: {len(issues)}.")
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-        add("source_changed", "fail", "Source changed", "The source changed during analysis; rerun against a stable file.")
+        add("source_changed", "fail", "Source changed", "The source changed during analysis; rerun against a stable file.", ar="الملف اتغيّر أثناء الفحص؛ أعد الفحص بعد اكتمال حفظه.")
     counts = Counter(c["status"] for c in checks)
     status = "fail" if counts["fail"] else "warn" if counts["warn"] else "pass"
     return {
@@ -320,6 +355,7 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
                      "limitations": ["House profiles are editable preferences, not official platform requirements.",
                                      "Black, silence and freeze detections are review cues; intentional stills, fades and pauses can trigger them.",
                                      "Only the selected primary video/audio streams are scanned. Captions are checked from an optional external SRT.",
+                                     "Timeline events use the selected stream end when known; otherwise they use the container duration. SRT boundaries use the selected picture end when known.",
                                      "No aesthetic, factual, legal, lip-sync, speech-recognition or caption-meaning verification is performed.",
                                      "A pass means configured checks completed without a flag; a person must review the delivery."]},
         "summary": {"status": status, "counts": {s: counts[s] for s in ["pass", "warn", "fail", "info"]}},

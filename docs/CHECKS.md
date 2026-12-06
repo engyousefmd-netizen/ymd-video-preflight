@@ -29,3 +29,13 @@ The bundled defaults are editable examples, not platform or accessibility standa
 - [FFmpeg license and legal information](https://ffmpeg.org/legal.html).
 
 The implementation invokes installed executables. No upstream binary is copied into this source package.
+
+### Timeline boundaries
+
+When a selected video's known end differs from the end of its container (for
+example, audio runs longer than picture), black/freeze intervals and external
+SRT boundaries are limited to the selected picture. Silence uses the selected
+audio end. When the corresponding stream duration is not exposed, the report
+falls back to the available container duration; without either it does not
+invent an endpoint for an open detection. These timestamps are FFmpeg review
+cues, not an editor's sequence timecode.

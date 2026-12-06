@@ -96,6 +96,27 @@ _WORDS = {
     },
 }
 
+_AR_CHECKS = {
+    "video_present": "مسار الفيديو", "audio_present": "مسار الصوت", "duration": "المدة",
+    "aspect_ratio": "نسبة العرض", "resolution": "دقة الصورة", "frame_rate": "معدل الإطارات",
+    "video_codec": "ترميز الفيديو", "pixel_format": "تنسيق البكسل", "rotation": "الدوران",
+    "av_duration": "فرق مدة الصورة والصوت", "scan_complete": "اكتمال الفحص",
+    "decode_integrity": "سلامة فك الترميز", "black_events": "مقاطع السواد",
+    "silence_events": "مقاطع الصمت", "freeze_events": "مقاطع ثبات الصورة",
+    "loudness": "جهارة الصوت", "true_peak": "الذروة الحقيقية", "subtitles": "الترجمة النصية",
+    "source_changed": "تغيّر الملف المصدر",
+}
+
+
+def _check_title(check: Mapping, language: str):
+    title = check.get("title") or check.get("id")
+    return _AR_CHECKS.get(check.get("id"), title) if language == "ar" else title
+
+
+def _finding(item: Mapping, language: str):
+    return (item.get("message_ar") if language == "ar" else None) or item.get("message")
+
+
 _CSS = """
 :root{--ink:#182c35;--muted:#5f6e74;--line:#dce4e3;--paper:#fff;--bg:#f2f5f3;
 --green:#155c4b;--green-bg:#e8f4ed;--amber:#7c480c;--amber-bg:#fff3d9;
@@ -330,7 +351,7 @@ def _media_facts(report: Mapping, words: dict[str, str]) -> tuple[list, list]:
         (words["sample_rate"], _unit(audio.get("sample_rate"), "Hz", words)),
         (words["channels"], audio.get("channels")),
         (words["lufs"], _unit(audio.get("integrated_lufs"), "LUFS", words)),
-        (words["peak"], _unit(audio.get("true_peak_dbfs"), "dBFS", words)),
+        (words["peak"], _unit(audio.get("true_peak_dbfs"), "dBTP", words)),
         (words["lra"], _unit(audio.get("loudness_range_lu"), "LU", words)),
     ]
     return video_items, audio_items
@@ -388,12 +409,13 @@ def render_html(report: dict, language: str = "ar") -> str:
     ], words)
 
     check_rows = []
-    for check in checks:
+    priorities = {"fail": 0, "warn": 1, "info": 2, "pass": 3}
+    for check in sorted(checks, key=lambda item: priorities[_status(item.get("status"))]):
         check_rows.append(
             f'<tr><td>{_badge(check.get("status"), words)}</td>'
-            f'<td><div class="check-title" dir="auto">{_html(check.get("title") or check.get("id"), words)}</div>'
+            f'<td><div class="check-title" dir="auto">{_html(_check_title(check, language), words)}</div>'
             f'<div class="check-id mono"><bdi>{_html(check.get("id"), words)}</bdi></div></td>'
-            f'<td class="check-detail">{_html(check.get("message"), words)}</td>'
+            f'<td class="check-detail">{_html(_finding(check, language), words)}</td>'
             f'<td class="value mono"><bdi>{_html(check.get("value"), words)}</bdi></td></tr>'
         )
     check_content = _table([words["status"], words["check_name"], words["detail"], words["value"]], check_rows, words["checks"]) if check_rows else f'<p class="empty">{words["no_checks"]}</p>'
@@ -422,7 +444,7 @@ def render_html(report: dict, language: str = "ar") -> str:
         ], words, compact=True)
         subtitle_rows = [
             f'<tr><td>{_badge(issue.get("severity"), words)}</td><td><bdi>{_html(issue.get("cue"), words)}</bdi></td>'
-            f'<td><div class="check-detail">{_html(issue.get("message"), words)}</div>'
+            f'<td><div class="check-detail">{_html(_finding(issue, language), words)}</div>'
             f'<div class="check-id mono"><bdi>{_html(issue.get("code"), words)}</bdi></div></td></tr>'
             for issue in _records(subtitles.get("issues"))
         ]
@@ -498,7 +520,7 @@ def render_markdown(report: dict, language: str = "ar") -> str:
     if findings:
         lines.extend([f'| {words["status"]} | {words["check_name"]} | {words["detail"]} |', '| --- | --- | --- |'])
         for check in findings:
-            lines.append(f'| {words[_status(check.get("status"))]} | {md(check.get("title") or check.get("id"))} | {md(check.get("message"))} |')
+            lines.append(f'| {words[_status(check.get("status"))]} | {md(_check_title(check, language))} | {md(_finding(check, language))} |')
     else:
         lines.append(words["all_pass"] if checks else words["no_checks"])
     for key, items in zip(("video", "audio"), _media_facts(report, words)):
@@ -524,7 +546,7 @@ def render_markdown(report: dict, language: str = "ar") -> str:
         issues = _records(subtitles.get("issues"))
         lines.append("")
         if issues:
-            lines.extend(f'- **{words[_status(issue.get("severity"))]} · {words["cue"]} {md(issue.get("cue"))}:** {md(issue.get("message"))}' for issue in issues[:20])
+            lines.extend(f'- **{words[_status(issue.get("severity"))]} · {words["cue"]} {md(issue.get("cue"))}:** {md(_finding(issue, language))}' for issue in issues[:20])
             if len(issues) > 20:
                 lines.extend(["", words["more"]])
         else:

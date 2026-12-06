@@ -30,9 +30,10 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def write_reports(report: dict, output: Path, language: str, overwrite: bool = False,
-                  protected_paths: tuple[Path, ...] = ()) -> None:
+def _report_targets(output: Path, overwrite: bool, protected_paths: tuple[Path, ...]) -> list[Path]:
     output = output.expanduser().resolve()
+    if output.exists() and not output.is_dir():
+        raise ValueError("Report output must be a directory.")
     targets = [output / name for name in ["report.html", "report.json", "report.md"]]
     protected = {p.expanduser().resolve() for p in protected_paths}
     if any(t.resolve() in protected for t in targets):
@@ -42,6 +43,15 @@ def write_reports(report: dict, output: Path, language: str, overwrite: bool = F
     existing = [t.name for t in targets if t.exists()]
     if existing and not overwrite:
         raise ValueError("Reports already exist: " + ", ".join(existing) + ". Choose another directory or use --overwrite.")
+    if any(t.exists() and not t.is_file() for t in targets):
+        raise ValueError("Each report target must be a regular file or not exist.")
+    return targets
+
+
+def write_reports(report: dict, output: Path, language: str, overwrite: bool = False,
+                  protected_paths: tuple[Path, ...] = ()) -> None:
+    targets = _report_targets(output, overwrite, protected_paths)
+    output = targets[0].parent
     texts = [render_html(report, language), json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", render_markdown(report, language)]
     output.mkdir(parents=True, exist_ok=True)
     staged = []
@@ -82,8 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         profile = load_profile(args.profile, args.profile_json)
-        report = analyze(args.input, profile, args.srt, args.metadata_only, args.timeout)
         protected = tuple(p for p in [args.input, args.srt, args.profile_json] if p is not None)
+        _report_targets(args.output, args.overwrite, protected)
+        report = analyze(args.input, profile, args.srt, args.metadata_only, args.timeout)
         write_reports(report, args.output, args.language, args.overwrite, protected)
         print(f"{report['summary']['status'].upper()}: {args.output.resolve() / 'report.html'}")
         print(json.dumps(report["summary"]["counts"], ensure_ascii=False))

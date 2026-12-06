@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased — documentation and validation workflow
+## Unreleased
+
+- Bound picture and sound cues to their own selected streams when duration is known, and flag captions that outlast picture even if the soundtrack continues.
+- Add a no-install demo entry point for the included synthetic media.
+- Put failures and warnings first in the HTML table, add Arabic finding details, and use dBTP for true peak.
+- Reject report-output collisions before starting the media scan.
+
+### Earlier documentation and validation work
 
 - Added an explicit, privacy-conscious field-testing guide and GitHub feedback template for early adopters.
 - Published the first Linux GitHub Actions validation result and added verified [macOS/Windows/Linux CI coverage](https://github.com/engyousefmd-netizen/ymd-video-preflight/actions/runs/43711109502) (five successful jobs).

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -65,6 +66,42 @@ class MediaIntegrationTests(unittest.TestCase):
         self.assertTrue(result["events"]["freeze"])
         self.assertAlmostEqual(result["events"]["freeze"][-1]["end"], 2, delta=.1)
         self.assertEqual(next(c["status"] for c in result["checks"] if c["id"] == "audio_present"), "warn")
+
+    def test_longer_audio_does_not_extend_frozen_picture_or_subtitles(self):
+        file = self.root / "picture-shorter.mp4"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+             "-i", "color=gray:size=160x90:rate=25:duration=2", "-f", "lavfi",
+             "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", str(file)],
+            check=True, timeout=30,
+        )
+        captions = self.root / "long-caption.srt"
+        captions.write_text("1\n00:00:01,500 --> 00:00:03,000\nPast the picture\n", encoding="utf-8")
+        result = analyze(file, subtitles=captions)
+        self.assertAlmostEqual(result["source"]["duration_seconds"], 4, delta=.08)
+        self.assertTrue(result["events"]["freeze"])
+        self.assertAlmostEqual(result["events"]["freeze"][-1]["end"], 2, delta=.08)
+        self.assertIn("srt_beyond_video", {issue["code"] for issue in result["subtitles"]["issues"]})
+        self.assertIn("المقطع ينتهي", result["subtitles"]["issues"][0]["message_ar"])
+
+    def test_first_run_demo_from_outside_project(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "try_demo.py"
+        output = self.root / "first-run"
+        result = subprocess.run(
+            [sys.executable, str(script), "--language", "ar", "--output", str(output)],
+            cwd=self.root, capture_output=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        report = (output / "report.html").read_text(encoding="utf-8")
+        self.assertIn('<html lang="ar" dir="rtl">', report)
+        self.assertIn("مقاطع ثبات الصورة", report)
+        self.assertIn("dBTP", report)
+        self.assertNotIn("No intervals above the configured threshold", report)
+        before = (output / "report.json").read_bytes()
+        again = subprocess.run([sys.executable, str(script), "--output", str(output)],
+                               cwd=self.root, capture_output=True, timeout=60)
+        self.assertEqual(again.returncode, 2)
+        self.assertEqual((output / "report.json").read_bytes(), before)
 
     def test_local_filename_with_spaces_and_shell_metacharacters(self):
         unusual = self.root / "فيديو & sample $(do-not-run).mp4"
