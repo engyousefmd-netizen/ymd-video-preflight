@@ -704,7 +704,7 @@ class Desktop:
                     if frame:
                         frame_label.configure(image="", text="Frame unavailable")
                     active["inline_busy"] = False
-                    inline_button.configure(state="normal" if active["time"] else "disabled")
+                    inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
                     context_button.configure(state="normal" if active["time"] else "disabled")
             preview.after(80, poll)
 
@@ -736,6 +736,7 @@ class Desktop:
         def show_frame_result(frame):
             active["frame_result"] = frame
             show_image(frame.image)
+            inline_button.configure(state="normal")
             prior = detail.cget("text")
             actual = (format_time(frame.actual_seconds)
                       if frame.actual_seconds is not None else "not verified")
@@ -773,7 +774,6 @@ class Desktop:
                 return
             seek_time = clamp_time(row.start, duration)
             active["time"] = (row.start, seek_time)
-            inline_button.configure(state="normal")
             context_button.configure(state="normal")
             copy_button.configure(state="normal")
             label = f"Finding: {format_time(row.start)}"
@@ -847,7 +847,7 @@ class Desktop:
             toggle_play()
 
         def inline():
-            if active["time"] is None or active["inline_busy"]:
+            if active["time"] is None or active["frame_result"] is None or active["inline_busy"]:
                 return
             if active["inline"] is not None:
                 toggle_play()
