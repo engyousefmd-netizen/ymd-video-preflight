@@ -43,6 +43,8 @@ With Python's **Tkinter** installed, run `python3 scripts/desktop.py` on macOS/L
 
 In **View results**, click a timed finding to see the matching frame from the local export. **Play context ±3s** creates a short local MP4 review clip, using the selected video and audio streams; it uses ffplay if present and otherwise opens the clip in the browser. The frame is rendered with FFmpeg, and the optional clip needs an FFmpeg build with libx264 and AAC support. **Copy time** copies the export-relative timestamp. Findings with matching boundaries are grouped in the desktop preview; all individual detections remain in the full report. Compare with your editing timeline manually if it uses an offset or drop-frame timecode.
 
+Current source checkout (unreleased): **Preview ±3s** plays a silent picture preview inside the results, with pause and scrubbing. Use **With audio** for a separate audio-capable player. The detail shows the requested finding time and the decoded frame time when FFmpeg provides verifiable timing. The results default to open findings; **Show resolved** restores intentional and fixed items. Batch error details appear below the queue; **Retry selected** writes a new report for just that failed source. See the [editorial fixture results](docs/EDITOR_ACCEPTANCE.md) and [18-idea sprint evaluation](docs/SPRINT_EVALUATION_2026_12_06.md).
+
 ### Review workflow
 
 - **Audio / captions** shows the real container stream indexes and lets you select one audio track and either an embedded text subtitle track or an external UTF-8 SRT. Check the other audio tracks separately if the delivery contains mixes. Bitmap and burned-in subtitles are not audited.
