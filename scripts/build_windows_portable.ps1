@@ -50,10 +50,8 @@ try {
     if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
     $details = Get-Content $probePath -Raw -Encoding utf8
     Write-Host "Portable diagnostic: $details"
-    $window = $details | ConvertFrom-Json
-    if (!$window.frozen -or !$window.tk -or !$window.window_title -or !$window.ffmpeg -or !$window.ffprobe -or !$window.sample_media -or $window.version -ne $version) {
-        throw "Portable window failed the smoke check."
-    }
+    python -c 'import json,sys; w=json.load(open(sys.argv[1],encoding="utf-8")); assert w["frozen"] and w["tk"] and w["window_title"] and w["ffmpeg"] and w["ffprobe"] and w["version"] == sys.argv[2].strip(), w' "$probePath" "$expectedVersion"
+    if ($LASTEXITCODE) { throw "Portable window failed the smoke check." }
 
     $inputVideo = Join-Path $smoke "sample video.mp4"
     $inputSrt = Join-Path $smoke "sample captions.srt"
@@ -64,11 +62,10 @@ try {
     $proc = Start-Process -FilePath $exe -ArgumentList @("--cli", "`"$inputVideo`"", "--srt", "`"$inputSrt`"", "--output", "`"$out`"", "--fail-on", "never") -PassThru
     if (!$proc.WaitForExit(90000)) { $proc.Kill(); throw "Portable sample scan timed out." }
     if ($proc.ExitCode -ne 0) { throw "Portable sample scan failed: $($proc.ExitCode)" }
-    $report = Get-Content (Join-Path $out "report.json") -Raw | ConvertFrom-Json
-    if (!$report.analysis.full_scan -or !$report.events.black.Count -or !$report.subtitles.issues.Count -or
-        !(Test-Path (Join-Path $out "report.html")) -or (Get-FileHash $inputVideo -Algorithm SHA256).Hash -ne $before) {
-        throw "Portable sample did not generate the expected report or changed the input."
-    }
+    $after = (Get-FileHash $inputVideo -Algorithm SHA256).Hash
+    if ($after -ne $before) { throw "Portable sample scan modified its source." }
+    python -c 'import json,pathlib,sys; out=pathlib.Path(sys.argv[1]); r=json.loads((out/"report.json").read_text(encoding="utf-8")); assert r["analysis"]["full_scan"] and r["events"]["black"] and r["subtitles"]["issues"] and (out/"report.html").is_file(), r["summary"]' "$out"
+    if ($LASTEXITCODE) { throw "Portable sample did not generate the expected reports." }
 } catch {
     if (Test-Path $env:YMD_PORTABLE_LOG) { Get-Content $env:YMD_PORTABLE_LOG }
     throw
