@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep the review controls and frame visible at the minimum window size, including during inline playback.
+
 ## 0.2.1 — 2026-12-06
 
 Review-focused desktop preview. See [the release notes](docs/RELEASE_NOTES_0.2.1.md).

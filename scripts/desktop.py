@@ -643,6 +643,7 @@ class Desktop:
 
         preview = tk.Toplevel(self.root, bg=BG)
         preview.geometry(self.root.winfo_geometry())
+        preview.minsize(830, 590)
         preview.title("YMD Video Preflight results")
         box = tk.Frame(preview, bg=BG)
         box.pack(expand=True, fill="both", padx=39, pady=25)
@@ -667,6 +668,8 @@ class Desktop:
         self.label(box, f"{coverage_audio}   ·   {coverage_subs}   ·   Burned-in captions not checked",
                    11, color=SUB).pack(anchor="w", pady=(0, 10))
 
+        footer = tk.Frame(box, bg=BG)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
         main = tk.Frame(box, bg=BG)
         main.pack(fill="both", expand=True)
         main.grid_columnconfigure(0, weight=1, minsize=285)
@@ -716,21 +719,21 @@ class Desktop:
         results.configure(yscrollcommand=scroll.set)
         results.pack(side="left", fill="both", expand=True)
 
-        frame_label = tk.Label(panel, bg=PANEL, fg=INK, text="Choose a timed finding to see the frame.",
+        frame_slot = tk.Frame(panel, bg=PANEL)
+        frame_label = tk.Label(frame_slot, bg=PANEL, fg=INK, text="Choose a timed finding to see the frame.",
                                font=(self.font, 12))
-        frame_label.pack(fill="both", expand=True, pady=(8, 0))
+        frame_label.place(relwidth=1, relheight=1)
         detail = tk.Label(panel, bg=PANEL, fg=INK, text="", justify="left", anchor="w",
                           font=(self.font, 11), wraplength=440, padx=12, pady=8)
-        detail.pack(fill="x")
         detail.bind("<Configure>", lambda event: detail.configure(wraplength=max(150, event.width - 25)))
         actions = tk.Frame(panel, bg=PANEL)
-        actions.pack(fill="x", padx=10, pady=(2, 9))
+        actions.pack(side="bottom", fill="x", padx=10, pady=(2, 9))
+        detail.pack(side="bottom", fill="x")
+        frame_slot.pack(fill="both", expand=True, pady=(8, 0))
         active = {"time": None, "generation": 0, "pending": None, "player": None, "closed": False,
                   "selection_generation": 0, "frame_result": None, "inline": None, "tick": None,
                   "playing": False, "inline_busy": False, "audio_busy": False, "inline_epoch": 0.0, "inline_index": -1}
         transport = tk.Frame(panel, bg=PANEL)
-        transport.pack(fill="x", padx=10, pady=(0, 6))
-        transport.pack_forget()
         position_label = self.label(transport, "", 10, color=SUB, bg=PANEL)
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ymd-review")
 
@@ -768,7 +771,7 @@ class Desktop:
                 except Exception as exc:
                     detail.configure(text=str(exc))
                     if frame:
-                        frame_label.configure(image="", text="Frame unavailable")
+                        clear_picture("Frame unavailable")
                     active["inline_busy"] = False
                     active["audio_busy"] = False
                     inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
@@ -780,11 +783,30 @@ class Desktop:
                 picture = tk.PhotoImage(data=data, format="PPM", master=preview)
             else:
                 picture = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"), master=preview)
-            max_width = max(260, panel.winfo_width() - 16)
-            if picture.width() > max_width:
-                picture = picture.subsample((picture.width() + max_width - 1) // max_width)
-            frame_label.image = picture
-            frame_label.configure(text="", image=picture)
+            frame_label.source_image = picture
+            fit_picture()
+
+        def fit_picture(_event=None):
+            picture = getattr(frame_label, "source_image", None)
+            if picture is None:
+                return
+            width = max(1, frame_slot.winfo_width() - 8)
+            height = max(1, frame_slot.winfo_height() - 8)
+            factor = max(1, (picture.width() + width - 1) // width,
+                         (picture.height() + height - 1) // height)
+            if getattr(frame_label, "render_key", None) == (picture.name, factor):
+                return
+            frame_label.render_key = (picture.name, factor)
+            frame_label.image = picture if factor == 1 else picture.subsample(factor)
+            frame_label.configure(text="", image=frame_label.image)
+
+        def clear_picture(message):
+            frame_label.source_image = None
+            frame_label.image = None
+            frame_label.render_key = None
+            frame_label.configure(image="", text=message)
+
+        frame_slot.bind("<Configure>", fit_picture)
 
         def stop_inline():
             active["playing"] = False
@@ -829,7 +851,7 @@ class Desktop:
             decision_box.configure(state=state)
             if not row:
                 detail.configure(text="")
-                frame_label.configure(image="", text="Choose an open finding to review.")
+                clear_picture("Choose an open finding to review.")
                 return
             try:
                 decision_box.set(decision_names[decisions.get(row)] if decisions else "Unavailable")
@@ -839,7 +861,7 @@ class Desktop:
             if row.start is None or indexed_video is None:
                 active["generation"] += 1
                 detail.configure(text=description)
-                frame_label.configure(image="", text="There is no timed picture for this finding.")
+                clear_picture("There is no timed picture for this finding.")
                 return
             seek_time = clamp_time(row.start, duration)
             active["time"] = (row.start, seek_time)
@@ -851,7 +873,7 @@ class Desktop:
             if timeline["start"] is not None:
                 label += f" / Timeline {timeline_timecode(row.start, timeline['start'], timeline['fps'])}"
             detail.configure(text=f"{label}  ·  {description}")
-            frame_label.configure(image="", text="Loading frame…")
+            clear_picture("Loading frame…")
             run_decoder(lambda: preview_frame_timed(source_path, seek_time, duration, indexed_video),
                         show_frame_result, frame=True)
 
@@ -912,7 +934,7 @@ class Desktop:
             inline_button.configure(state="normal")
             context_button.configure(state="normal")
             seek.configure(to=len(clip.frames) - 1)
-            transport.pack(fill="x", padx=10, pady=(0, 6), before=actions)
+            transport.pack(side="bottom", fill="x", padx=10, pady=(0, 6), after=actions)
             draw_inline(0)
             toggle_play()
 
@@ -929,7 +951,7 @@ class Desktop:
             active["inline_busy"] = True
             inline_button.configure(state="disabled")
             context_button.configure(state="disabled")
-            frame_label.configure(image="", text="Preparing silent preview…")
+            clear_picture("Preparing silent preview…")
             run_decoder(lambda: decode_inline_context(source_path, actual, duration, indexed_video),
                         inline_loaded, frame=True)
 
@@ -989,15 +1011,25 @@ class Desktop:
                                              indexed_video, audio.get("stream_index")), play_clip)
 
         inline_button = ttk.Button(actions, text="Preview ±3s", command=inline, state="disabled")
-        inline_button.pack(side="left", ipady=7, padx=(0, 6))
         context_button = ttk.Button(actions, text="With audio", command=play)
-        context_button.pack(side="left", ipady=7)
         context_button.configure(state="disabled")
-        copy_button = self.button(actions, "Copy time", copy)
-        copy_button.pack(side="left", padx=7)
-        copy_button.configure(state="disabled")
+        copy_button = ttk.Button(actions, text="Copy time", command=copy, state="disabled")
         decision_box = ttk.Combobox(actions, values=list(decision_ids), width=10, state="disabled")
-        decision_box.pack(side="left", padx=6)
+        controls = (inline_button, context_button, copy_button, decision_box)
+        control_columns = None
+
+        def fit_review_controls(event):
+            nonlocal control_columns
+            columns = 4 if event.width >= sum(w.winfo_reqwidth() + 8 for w in controls) else 2
+            if columns == control_columns:
+                return
+            control_columns = columns
+            for index, widget in enumerate(controls):
+                widget.grid(row=index // columns, column=index % columns, sticky="w", padx=(0, 8), pady=2)
+
+        actions.bind("<Configure>", fit_review_controls)
+        for index, widget in enumerate(controls):
+            widget.grid(row=index // 2, column=index % 2, sticky="w", padx=(0, 8), pady=2)
 
         strip_markers = []
 
@@ -1093,9 +1125,7 @@ class Desktop:
             draw_findings_timeline()
 
         results.bind("<<TreeviewSelect>>", select_and_draw)
-        footer = tk.Frame(box, bg=BG)
-        footer.pack(fill="x", pady=(10, 0))
-        self.button(footer, "Open full HTML report", lambda: webbrowser.open(report_path.as_uri())).pack(side="left")
+        ttk.Button(footer, text="Open full HTML report", command=lambda: webbrowser.open(report_path.as_uri())).pack(side="left", ipady=7)
 
         def set_timeline():
             dialog = tk.Toplevel(preview, bg=BG)
@@ -1135,7 +1165,7 @@ class Desktop:
             self.button(buttons, "Use export time", clear).pack(side="left", padx=7)
             dialog.grab_set()
 
-        self.button(footer, "Timeline timecode", set_timeline).pack(side="left", padx=8)
+        ttk.Button(footer, text="Timeline timecode", command=set_timeline).pack(side="left", padx=8, ipady=7)
 
         def close_review():
             active["closed"] = True
@@ -1147,7 +1177,7 @@ class Desktop:
                 self.review_windows.remove(close_review)
             preview.destroy()
 
-        self.button(footer, "Back", close_review).pack(side="left", padx=9)
+        ttk.Button(footer, text="Back", command=close_review).pack(side="left", padx=9, ipady=7)
         preview.protocol("WM_DELETE_WINDOW", close_review)
         self.review_windows.append(close_review)
 

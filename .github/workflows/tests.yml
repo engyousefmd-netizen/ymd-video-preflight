@@ -42,6 +42,11 @@ jobs:
         run: ffprobe -version
       - name: Run automated tests
         run: python -m unittest discover -s tests -v
+      - name: Exercise desktop review at the minimum window size
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          sudo apt-get install -y xvfb xauth python3-tk
+          YMD_GUI_TEST=1 xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -p test_desktop_layout.py -v
       - name: Generate and verify current source manifest
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: |
