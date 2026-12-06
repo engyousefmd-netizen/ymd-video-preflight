@@ -701,9 +701,19 @@ class Desktop:
         results.heading("kind", text="Finding", anchor="w")
         results.heading("location", text="Click to jump", anchor="w")
         results.heading("decision", text="Review", anchor="w")
-        results.column("decision", width=90, minwidth=73, anchor="w")
-        results.column("kind", width=170, minwidth=115, anchor="w")
-        results.column("location", width=154, minwidth=100, anchor="w")
+        results.column("decision", width=90, minwidth=65, stretch=False, anchor="w")
+        results.column("kind", width=170, minwidth=85, stretch=False, anchor="w")
+        results.column("location", width=154, minwidth=95, stretch=False, anchor="w")
+
+        def fit_finding_columns(event):
+            available = max(245, event.width - 3)
+            location = min(170, max(95, round(available * .34)))
+            decision = min(95, max(65, round(available * .22)))
+            results.column("kind", width=max(85, available - location - decision))
+            results.column("location", width=location)
+            results.column("decision", width=decision)
+
+        results.bind("<Configure>", fit_finding_columns)
         rows = {}
         for row in findings(report):
             location = format_time(row.start) if row.start is not None else "—"
@@ -956,14 +966,16 @@ class Desktop:
             run_decoder(lambda: decode_inline_context(source_path, actual, duration, indexed_video),
                         inline_loaded, frame=True)
 
-        play_pause = ttk.Button(transport, text="Play", command=toggle_play)
+        transport_controls = tk.Frame(transport, bg=PANEL)
+        transport_controls.pack(fill="x")
+        play_pause = ttk.Button(transport_controls, text="Play", command=toggle_play)
         play_pause.pack(side="left")
         seek_value = tk.IntVar(master=preview, value=0)
-        seek = tk.Scale(transport, from_=0, to=1, orient="horizontal", showvalue=False, variable=seek_value, command=scrub,
+        seek = tk.Scale(transport_controls, from_=0, to=1, orient="horizontal", showvalue=False, variable=seek_value, command=scrub,
                         borderwidth=0, highlightthickness=0, bg=PANEL)
         seek.pack(side="left", fill="x", expand=True, padx=8)
-        ttk.Button(transport, text="Back to frame", command=return_to_frame).pack(side="right")
-        position_label.pack(side="bottom", anchor="w")
+        ttk.Button(transport_controls, text="Back to frame", command=return_to_frame).pack(side="right")
+        position_label.pack(anchor="w", pady=(2, 0))
 
         def copy():
             if active["time"] is not None:
@@ -1060,7 +1072,7 @@ class Desktop:
             strip.create_text(12, 36, anchor="w", text="00:00", fill=SUB, font=(self.font, 8))
             strip.create_text(width - 12, 36, anchor="e", text=format_time(duration),
                               fill=SUB, font=(self.font, 8))
-            if width > 270:
+            if width > 370:
                 strip.create_text(width / 2, 36, text="Click marks · click again to cycle",
                                   fill=SUB, font=(self.font, 8))
 
