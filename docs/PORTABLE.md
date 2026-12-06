@@ -23,3 +23,10 @@ YMDVideoPreflight/
 The app is MIT-licensed. The package includes separately licensed Python and Tcl/Tk components and their notices. PyInstaller's bootloader distribution uses its [bundling exception](https://pyinstaller.org/en/stable/license.html). FFmpeg and its binaries are not shipped in this ZIP; use a separately supplied build under that distributor's terms. See [FFmpeg's licensing information](https://ffmpeg.org/legal.html).
 
 GitHub Actions builds the ZIP, instantiates the packaged Tk window, scans a known sample and opens its frame review at the supported compact size and saves an HTML copy in the packaged executable, and verifies the input hash stays unchanged. The `.sha256` asset lets you verify the download: `Get-FileHash .\YMD-Video-Preflight-v0.2.3-Windows-x64-Portable.zip -Algorithm SHA256`. A hash is not a code signature. The release does not claim independent editor adoption or certified media delivery.
+
+If FFmpeg or FFprobe is missing, the EXE opens first-run setup instead of
+exiting. Choose the folder containing **both** tools, or put an official build
+in `ffmpeg/bin` next to the EXE and use **Check again**. Selecting a folder
+changes only this running process. Nothing is downloaded or installed; use the
+[FFmpeg project download page](https://ffmpeg.org/download.html) for trusted
+build links.

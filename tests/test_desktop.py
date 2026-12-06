@@ -1,5 +1,6 @@
 """Display-independent launcher checks; end-to-end clicks are verified separately."""
 from pathlib import Path
+import os
 import sys
 import tempfile
 from unittest.mock import patch
@@ -12,6 +13,7 @@ except ImportError:
 
 if tkinter is not None:
     from scripts.desktop import finding_markers, format_time, save_html_copy, scan_command, scan_incomplete_reason
+    from scripts.portable_entry import _choose_engine_path
 
 
 @unittest.skipIf(tkinter is None, "optional Tkinter is not installed")
@@ -97,3 +99,23 @@ class DesktopCommandTests(unittest.TestCase):
                     save_html_copy(source, dest)
             self.assertFalse(dest.exists())
             self.assertEqual(source.read_bytes(), b"source report")
+
+
+    def test_missing_engine_pair_does_not_change_process_path(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            suffix = ".exe" if os.name == "nt" else ""
+            with patch.dict(os.environ, {"PATH": "original-path"}):
+                ffmpeg = bin_dir / ("ffmpeg" + suffix)
+                ffmpeg.touch()
+                ffmpeg.chmod(0o755)
+                self.assertFalse(_choose_engine_path(root))
+                self.assertEqual(os.environ["PATH"], "original-path")
+                ffprobe = bin_dir / ("ffprobe" + suffix)
+                ffprobe.touch()
+                ffprobe.chmod(0o755)
+                self.assertTrue(_choose_engine_path(root))
+                self.assertTrue(_choose_engine_path(bin_dir))
+                self.assertEqual(os.environ["PATH"].split(os.pathsep), [str(bin_dir.resolve()), "original-path"])
