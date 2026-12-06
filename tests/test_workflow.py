@@ -104,6 +104,17 @@ class ComparisonTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare_reports(a, b, unchanged_cut=True)
 
+    def test_readability_mode_is_part_of_comparison_coverage(self):
+        old, new = report(), report()
+        old["subtitles"], new["subtitles"] = {"issues": []}, {"issues": []}
+        new["profile"]["subtitle_count_mode"] = "codepoints"
+        compare_reports(old, new, unchanged_cut=True)
+        new["profile"]["subtitle_count_mode"] = "ignore-combining-marks"
+        with self.assertRaisesRegex(ValueError, "same subtitle character-count"):
+            compare_reports(old, new, unchanged_cut=True)
+        old["subtitles"] = new["subtitles"] = None
+        compare_reports(old, new, unchanged_cut=True)
+
     def test_rejects_unavailable_captions_and_embedded_vs_external(self):
         a, b = report(), report()
         a["subtitles"] = {"issues": [], "stream_index": 4}

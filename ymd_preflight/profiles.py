@@ -7,6 +7,9 @@ import math
 from pathlib import Path
 
 
+SUBTITLE_COUNT_MODES = ("codepoints", "ignore-combining-marks")
+
+
 @dataclass(frozen=True)
 class Profile:
     name: str = "general"
@@ -28,6 +31,7 @@ class Profile:
     max_subtitle_chars_per_line: int = 42
     max_subtitle_lines: int = 2
     max_subtitle_cps: float = 20.0
+    subtitle_count_mode: str = "codepoints"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -44,9 +48,11 @@ BUILTINS = {
 def validate_profile(profile: Profile) -> Profile:
     if not isinstance(profile.name, str) or not profile.name.strip():
         raise ValueError("Profile name must be a non-empty string.")
+    if profile.subtitle_count_mode not in SUBTITLE_COUNT_MODES:
+        raise ValueError("subtitle_count_mode must be codepoints or ignore-combining-marks.")
     values = profile.to_dict()
     for key, value in values.items():
-        if key == "name" or (key == "expected_aspect_ratio" and value is None):
+        if key in ("name", "subtitle_count_mode") or (key == "expected_aspect_ratio" and value is None):
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError(f"{key} must be a finite number.")

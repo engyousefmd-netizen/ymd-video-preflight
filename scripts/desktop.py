@@ -65,7 +65,8 @@ def finding_markers(timed_rows, duration, width, *, pad=12, spacing=12):
 
 def scan_command(video: Path, captions: Path | None, profile: str,
                  language: str, output: Path, *, audio_stream: int | None = None,
-                 subtitle_stream: int | None = None) -> list[str]:
+                 subtitle_stream: int | None = None,
+                 subtitle_count_mode: str = "codepoints") -> list[str]:
     entry = [sys.executable, "--cli"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "ymd_preflight"]
     command = entry + [str(video), "--output", str(output),
                "--profile", profile, "--language", language, "--fail-on", "never"]
@@ -75,6 +76,8 @@ def scan_command(video: Path, captions: Path | None, profile: str,
         command.extend(["--audio-stream", str(audio_stream)])
     if subtitle_stream is not None:
         command.extend(["--subtitle-stream", str(subtitle_stream)])
+    if subtitle_count_mode != "codepoints":
+        command.extend(["--subtitle-count-mode", subtitle_count_mode])
     return command
 
 
@@ -110,6 +113,7 @@ class Desktop:
         self.inputs = []
         self.audio_choice = None
         self.subtitle_choice = None
+        self.subtitle_count_mode = "codepoints"
         self.batch_busy = False
         self.review_windows = []
         self.build()
@@ -257,7 +261,8 @@ class Desktop:
             self.output_log = tempfile.TemporaryFile()
             self.process = subprocess.Popen(
                 scan_command(self.video, self.captions, PROFILES[self.profile.get()], lang, target,
-                             audio_stream=self.audio_choice, subtitle_stream=self.subtitle_choice),
+                             audio_stream=self.audio_choice, subtitle_stream=self.subtitle_choice,
+                             subtitle_count_mode=self.subtitle_count_mode),
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=self.output_log, stderr=subprocess.STDOUT,
                 env={**os.environ, "YMD_PORTABLE_LOG": str(self.scan_log)},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -313,7 +318,8 @@ class Desktop:
         aud = "Default audio" if self.audio_choice is None else f"Audio track #{self.audio_choice}"
         sub = (self.captions.name if self.captions else
                "No captions selected" if self.subtitle_choice is None else f"Embedded text track #{self.subtitle_choice}")
-        self.track_status.configure(text=f"{self.profile.get()} profile  ·  {aud}  ·  {sub}")
+        count = "  ·  Attached marks not counted" if self.subtitle_count_mode != "codepoints" else ""
+        self.track_status.configure(text=f"{self.profile.get()} profile  ·  {aud}  ·  {sub}{count}")
 
     def choose_tracks(self):
         if not self.video:
@@ -365,7 +371,12 @@ class Desktop:
                 note += "\nNot supported: " + ", ".join(unavailable)
             tk.Label(body, text=note, bg=BG, fg=SUB, wraplength=470, justify="left").pack(anchor="w", pady=8)
 
+            ignore_marks = tk.BooleanVar(master=dialog, value=self.subtitle_count_mode == "ignore-combining-marks")
+            ttk.Checkbutton(body, text="Ignore attached marks in length / reading speed", variable=ignore_marks).pack(anchor="w")
+            self.label(body, "Applies to external SRT and embedded text, not their timing.", 10, color=SUB).pack(anchor="w")
+
             def apply():
+                self.subtitle_count_mode = "ignore-combining-marks" if ignore_marks.get() else "codepoints"
                 self.audio_choice = audios[audio_box.get()]
                 self.subtitle_choice = subs[subtitle_box.get()]
                 if self.subtitle_choice is not None:
@@ -440,6 +451,7 @@ class Desktop:
             return
         profile = PROFILES[self.profile.get()]
         lang = "ar" if self.language.get() == "Arabic" else "en"
+        subtitle_count_mode = self.subtitle_count_mode
         dialog = tk.Toplevel(self.root, bg=BG)
         dialog.title("Batch queue")
         dialog.geometry("895x510")
@@ -447,7 +459,10 @@ class Desktop:
         body.pack(fill="both", expand=True)
         title = self.label(body, f"Queue · {len(entries)} exports", 19, bold=True)
         title.pack(anchor="w")
-        self.label(body, "Uses default audio and matching external SRT. Double-click a completed result.", 11, color=SUB).pack(anchor="w", pady=7)
+        scope = "Uses default audio and matching external SRT. Double-click a completed result."
+        if subtitle_count_mode != "codepoints":
+            scope += "\nCaption length does not count attached marks."
+        self.label(body, scope, 11, color=SUB).pack(anchor="w", pady=7)
         box = tk.Frame(body)
         box.pack(fill="both", expand=True)
         view = ttk.Treeview(box, columns=("video", "status", "captions"), show="headings")
@@ -474,7 +489,8 @@ class Desktop:
             try:
                 signature = source_signature(entry.video)
                 entry.output.mkdir(parents=True, exist_ok=True)
-                run = subprocess.run(scan_command(entry.video, entry.subtitles, profile, lang, entry.output),
+                run = subprocess.run(scan_command(entry.video, entry.subtitles, profile, lang, entry.output,
+                                                  subtitle_count_mode=subtitle_count_mode),
                                      cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=370,
                                      env={**os.environ, "YMD_PORTABLE_LOG": str(entry.output / "scan.log")},
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -666,6 +682,8 @@ class Desktop:
         else:
             coverage_subs = (f"Embedded text #{subtitles['stream_index']}" if subtitles.get("source") == "embedded"
                              else "External SRT checked")
+        if subtitles and (report.get("profile") or {}).get("subtitle_count_mode") == "ignore-combining-marks":
+            coverage_subs += " (attached marks not counted)"
         self.label(box, f"{coverage_audio}   ·   {coverage_subs}   ·   Burned-in captions not checked",
                    11, color=SUB).pack(anchor="w", pady=(0, 10))
 
