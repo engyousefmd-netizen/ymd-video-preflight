@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make the desktop decode time limit configurable and show why an incomplete scan stopped.
+
 - Offer an opt-in caption reading count that excludes attached nonspacing marks. The old code-point threshold remains the default and comparisons guard against mixed rules.
 
 - Keep the decision column and playback clock visible in narrow review windows.
