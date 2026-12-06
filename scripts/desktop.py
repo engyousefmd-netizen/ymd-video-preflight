@@ -1125,7 +1125,19 @@ class Desktop:
             select(event)
             draw_findings_timeline()
 
+        def keyboard_preview(_event):
+            inline_button.invoke()
+            return "break"
+
+        def keyboard_still(_event):
+            if active["inline"] is not None:
+                return_to_frame()
+            return "break"
+
         results.bind("<<TreeviewSelect>>", select_and_draw)
+        results.bind("<Return>", keyboard_preview)
+        results.bind("<Escape>", keyboard_still)
+        preview.after_idle(results.focus_set)
         ttk.Button(footer, text="Open full HTML report", command=lambda: webbrowser.open(report_path.as_uri())).pack(side="left", ipady=7)
 
         def set_timeline():
@@ -1179,6 +1191,7 @@ class Desktop:
             preview.destroy()
 
         ttk.Button(footer, text="Back", command=close_review).pack(side="left", padx=9, ipady=7)
+        self.label(footer, "↑/↓ Findings  ·  Enter Preview  ·  Esc Still", 10, color=SUB).pack(side="right")
         preview.protocol("WM_DELETE_WINDOW", close_review)
         self.review_windows.append(close_review)
 

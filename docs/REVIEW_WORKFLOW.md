@@ -10,6 +10,8 @@ Public references show established review patterns, not proven demand for YMD or
 
 In the desktop result, click a mark on the strip above the list to jump to that finding. Click the same mark again to cycle nearby findings. The strip follows **Show resolved** and covers only timed finding starts within the selected picture. Other findings remain available in the list. These are review cues, not editing timeline markers.
 
+From the findings list, use ↑/↓ to change findings, Enter to start or pause the silent preview, and Esc to go back to the still frame. The shortcuts do not change review decisions or play audio.
+
 Ask opt-in editors to review one owned or authorized export with their usual
 workflow and then with YMD (or reverse the order and use comparable exports to
 reduce learning effects). Record time to the first actionable finding, number of
