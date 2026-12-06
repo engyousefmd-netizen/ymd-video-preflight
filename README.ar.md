@@ -4,7 +4,7 @@
 
 **هذه نسخة أولى 0.1.0.** المثال المرفق مصنوع للاختبار، ونرحب بتجارب المستخدمين وتقارير المشكلات القابلة لإعادة التشغيل.
 
-**ويندوز x64:** [تحميل النسخة المحمولة v0.2.2](https://github.com/engyousefmd-netizen/ymd-video-preflight/releases/tag/v0.2.2) · [طريقة التجهيز](docs/PORTABLE.md). مش محتاج تثبّت Python؛ وFFmpeg بيتجهّز منفصل.
+**ويندوز x64:** [تحميل النسخة المحمولة v0.2.3](https://github.com/engyousefmd-netizen/ymd-video-preflight/releases/tag/v0.2.3) · [طريقة التجهيز](docs/PORTABLE.md). مش محتاج تثبّت Python؛ وFFmpeg بيتجهّز منفصل.
 
 ## ماذا تفحص؟
 

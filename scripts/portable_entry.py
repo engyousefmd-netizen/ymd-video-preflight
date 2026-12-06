@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 from ymd_preflight import __version__
@@ -25,7 +26,7 @@ def _configure_ffmpeg_path() -> list[str]:
 
 
 def _compact_review_smoke(root, app) -> bool:
-    from tkinter import ttk
+    from tkinter import filedialog, ttk
 
     def walk(widget):
         for child in widget.winfo_children():
@@ -56,7 +57,20 @@ def _compact_review_smoke(root, app) -> bool:
             footer = next((w for w in walk(review)
                            if isinstance(w, ttk.Button) and w.cget("text") == "Open full HTML report"), None)
             if decoded and footer is not None:
-                return footer.winfo_height() >= 21 and footer.winfo_ismapped()
+                save = next((w for w in walk(review)
+                             if isinstance(w, ttk.Button) and w.cget("text") == "Save HTML…"), None)
+                if not (footer.winfo_height() >= 21 and footer.winfo_ismapped() and
+                        save is not None and save.winfo_height() >= 21 and save.winfo_ismapped()):
+                    return False
+                with TemporaryDirectory(prefix="ymd-portable-report-") as folder:
+                    target = Path(folder) / "saved.html"
+                    select = filedialog.asksaveasfilename
+                    filedialog.asksaveasfilename = lambda **_: str(target)
+                    try:
+                        save.invoke()
+                    finally:
+                        filedialog.asksaveasfilename = select
+                    return target.is_file() and target.read_bytes() == app.report.read_bytes()
             time.sleep(.03)
         return False
     finally:
