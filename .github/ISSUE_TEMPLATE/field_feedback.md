@@ -22,6 +22,14 @@ Thanks for helping validate this **early-stage** video QA tool. Do not post priv
 ## Command and profile
 Paste the command, **replacing personal paths or customer names** with placeholders.
 
+## Short A/B check (optional)
+Use comparable authorized exports, or tell us if you tried the same one twice.
+- Order tried (usual workflow first / YMD first):
+- Time to first useful finding, usual workflow:
+- Time to first useful finding, using YMD:
+- Which would you choose next time, and why?
+- Any alerts you dismissed as intentional, or errors YMD missed:
+
 ## Useful findings
 Which flags, timecodes or measurements helped you? Which were intentional pauses, fades or stills?
 
