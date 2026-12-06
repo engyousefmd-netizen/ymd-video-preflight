@@ -8,6 +8,8 @@ Public references show established review patterns, not proven demand for YMD or
 | [Blackmagic Cloud markers](https://help.cloud.blackmagicdesign.com/presentations/adding-markers/) live at a clip time and can be completed; [Frame.io comments](https://help.frame.io/en/articles/9105278-comments-panel-overview) can be marked complete and shared. | Copy the time now and group coincident warnings, not unrelated overlap. Test whether editors need persistence or native marker export next. |
 | [Frame.io comparison](https://help.frame.io/en/articles/9952618-comparison-viewer) provides side-by-side playback with linked controls. | A later before/after check should map edited timelines explicitly. Do not label an alert “fixed” merely because it moved after a trim. |
 
+In the desktop result, click a mark on the strip above the list to jump to that finding. Click the same mark again to cycle nearby findings. The strip follows **Show resolved** and covers only timed finding starts within the selected picture. Other findings remain available in the list. These are review cues, not editing timeline markers.
+
 Ask opt-in editors to review one owned or authorized export with their usual
 workflow and then with YMD (or reverse the order and use comparable exports to
 reduce learning effects). Record time to the first actionable finding, number of

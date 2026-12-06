@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a clickable bar of timed findings to desktop review, with a repeated click cycling overlapping marks. Untimed or out-of-picture findings remain in the list.
+
 - Put video selection and start first, move optional settings into Advanced options and add one-click sample scanning. The Windows portable smoke check verifies that packaged UI entry point, not just a separate CLI run.
 
 - Add silent in-window visual context with play/pause and scrubbing; retain the separate audio-capable playback path.
