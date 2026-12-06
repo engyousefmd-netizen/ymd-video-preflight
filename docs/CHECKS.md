@@ -40,6 +40,17 @@ of 20/s only the default flags excessive speed. The report records the method;
 compare before/after using the same method so a rule change is not mislabeled
 a subtitle edit.
 
+### Large exports and decoder limits
+
+A full decode has a five-minute default ceiling. The desktop's **Advanced options →
+Scan time limit** can select 15 or 30 minutes per export, including when scanning
+a queue. CLI comparisons: rerun with `--timeout 900` or `--timeout 1800` as
+appropriate. A timeout is an **incomplete scan**, never a clean bill. The
+desktop shows the reported timeout reason while keeping any partial report
+accessible. After choosing a longer limit, **Retry selected** can rescan just the
+affected queue item without changing other entries or their checks. The chosen limit does not change the checks or measure elapsed
+editing time. Initial probing and total batch supervision also have bounds.
+
 ## Upstream documentation
 
 - [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html): `blackdetect`, `freezedetect`, `silencedetect`, `loudnorm`.

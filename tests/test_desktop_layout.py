@@ -179,3 +179,36 @@ class DesktopLayoutTests(unittest.TestCase):
             self.assertTrue(srt.is_file())
             self.assertIn("Attached nonspacing marks excluded", render_html(after, "en"))
             self.assertIn("من غير عدّ علامات التشكيل المركّبة", render_html(after, "ar"))
+
+
+    def test_budget_choice_reaches_the_real_scan_command(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from scripts import desktop
+
+        with tempfile.TemporaryDirectory() as storage, patch.dict(
+            os.environ, {"LOCALAPPDATA": storage, "XDG_DATA_HOME": storage}
+        ):
+            root = tk.Tk()
+            self.addCleanup(root.destroy)
+            app = desktop.Desktop(root)
+            app.toggle_advanced()
+            app.limit_button.invoke()
+            root.update()
+            dialog = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            body = dialog.winfo_children()[0]
+            limit = next(w for w in body.winfo_children() if isinstance(w, ttk.Combobox))
+            self.assertEqual(limit.get(), "5 minutes (default)")
+            limit.set("15 minutes")
+            apply = next(w for w in body.winfo_children() if isinstance(w, tk.Button))
+            apply.invoke()
+            self.assertIn("15 min limit", app.track_status.cget("text"))
+            with patch("scripts.desktop.scan_command", wraps=desktop.scan_command) as command:
+                app.try_sample()
+                end = time.monotonic() + 15
+                while app.process is not None and time.monotonic() < end:
+                    root.update()
+                    time.sleep(.025)
+                self.assertEqual(command.call_args.kwargs["timeout_seconds"], 900)
+            self.assertTrue(app.report_data["analysis"]["full_scan"])

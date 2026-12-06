@@ -9,7 +9,7 @@ except ImportError:
     tkinter = None
 
 if tkinter is not None:
-    from scripts.desktop import finding_markers, format_time, scan_command
+    from scripts.desktop import finding_markers, format_time, scan_command, scan_incomplete_reason
 
 
 @unittest.skipIf(tkinter is None, "optional Tkinter is not installed")
@@ -49,3 +49,18 @@ class DesktopCommandTests(unittest.TestCase):
         self.assertNotIn("--subtitle-count-mode", scan_command(*args))
         actual = scan_command(*args, subtitle_count_mode="ignore-combining-marks")
         self.assertEqual(actual[actual.index("--subtitle-count-mode") + 1], "ignore-combining-marks")
+
+
+    def test_decode_time_limit_is_optional_and_passed_as_a_separate_argument(self):
+        args = (Path("video.mp4"), None, "general", "en", Path("out"))
+        self.assertNotIn("--timeout", scan_command(*args))
+        actual = scan_command(*args, timeout_seconds=900)
+        self.assertEqual(actual[actual.index("--timeout") + 1], "900")
+
+    def test_timeout_reason_is_not_a_generic_empty_result(self):
+        self.assertIn("Open results", scan_incomplete_reason({"analysis": {"warnings": []}}))
+        timeout = scan_incomplete_reason({"analysis": {"warnings": ["Analysis exceeded its 300-second timeout."]}})
+        self.assertIn("300-second timeout", timeout)
+        self.assertIn("Advanced options", timeout)
+        integrity = scan_incomplete_reason({"analysis": {"warnings": ["Decoder stopped."]}})
+        self.assertEqual(integrity, "Decoder stopped.")

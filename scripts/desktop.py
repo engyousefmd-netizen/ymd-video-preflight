@@ -31,6 +31,7 @@ from ymd_preflight.review import (clamp_time, context_clip, display_finding_deta
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 SAMPLE = ROOT / "examples" / "media"
 BG, PANEL, INK, SUB, ACCENT = "#14201f", "#223331", "#f2f7f4", "#c6d2ce", "#d6edab"
+SCAN_LIMITS = {"5 minutes (default)": 300, "15 minutes": 900, "30 minutes": 1800}
 PROFILES = {
     "General": "general",
     "Vertical (9:16)": "vertical-social",
@@ -66,7 +67,8 @@ def finding_markers(timed_rows, duration, width, *, pad=12, spacing=12):
 def scan_command(video: Path, captions: Path | None, profile: str,
                  language: str, output: Path, *, audio_stream: int | None = None,
                  subtitle_stream: int | None = None,
-                 subtitle_count_mode: str = "codepoints") -> list[str]:
+                 subtitle_count_mode: str = "codepoints",
+                 timeout_seconds: float = 300) -> list[str]:
     entry = [sys.executable, "--cli"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "ymd_preflight"]
     command = entry + [str(video), "--output", str(output),
                "--profile", profile, "--language", language, "--fail-on", "never"]
@@ -78,7 +80,20 @@ def scan_command(video: Path, captions: Path | None, profile: str,
         command.extend(["--subtitle-stream", str(subtitle_stream)])
     if subtitle_count_mode != "codepoints":
         command.extend(["--subtitle-count-mode", subtitle_count_mode])
+    if timeout_seconds != 300:
+        command.extend(["--timeout", str(timeout_seconds)])
     return command
+
+
+def scan_incomplete_reason(report: dict) -> str:
+    warnings = (report.get("analysis") or {}).get("warnings") or ()
+    lines = [warning for warning in warnings if isinstance(warning, str) and warning.strip()]
+    if not lines:
+        return "Open results for the recorded checks."
+    last = lines[-1].strip()
+    if "second timeout" in last:
+        return last + " Choose a longer limit under Advanced options."
+    return last
 
 
 def track_label(track: dict) -> str:
@@ -114,6 +129,7 @@ class Desktop:
         self.audio_choice = None
         self.subtitle_choice = None
         self.subtitle_count_mode = "codepoints"
+        self.scan_timeout_seconds = 300
         self.batch_busy = False
         self.review_windows = []
         self.build()
@@ -163,7 +179,8 @@ class Desktop:
         self.compare_button.pack(side="left", ipady=6)
         self.inputs.extend((self.advanced_btn, self.batch_button, self.compare_button))
         self.status = self.label(c, "No uploads. Your source stays unchanged.", 14, color=SUB)
-        self.status.pack(anchor="w", pady=(5, 0))
+        self.status.pack(fill="x", pady=(5, 0))
+        self.status.bind("<Configure>", lambda event: self.status.configure(wraplength=max(250, event.width - 4)))
 
         self.advanced = tk.LabelFrame(c, text="Optional scan settings", bg=BG, fg=SUB,
                                        padx=12, pady=4, font=(self.font, 11))
@@ -186,6 +203,34 @@ class Desktop:
         self.track_button = ttk.Button(options, text="Audio / captions", command=self.choose_tracks)
         self.track_button.pack(side="left", padx=12, ipady=6)
         self.inputs.append(self.track_button)
+        self.limit_button = ttk.Button(options, text="Scan time limit", command=self.choose_scan_limit)
+        self.limit_button.pack(side="left", ipady=6)
+        self.inputs.append(self.limit_button)
+
+    def choose_scan_limit(self):
+        dialog = tk.Toplevel(self.root, bg=BG)
+        dialog.title("Full scan time limit")
+        dialog.transient(self.root)
+        body = tk.Frame(dialog, bg=BG, padx=20, pady=16)
+        body.pack(fill="both", expand=True)
+        self.label(body, "Full scan time limit", 16, bold=True).pack(anchor="w")
+        tk.Label(body, text="Maximum decoding time per video, not the expected duration. "
+                            "Longer limits are useful for large or difficult exports.",
+                 justify="left", wraplength=400, bg=BG, fg=SUB,
+                 font=(self.font, 11)).pack(anchor="w", pady=(6, 9))
+        limit = ttk.Combobox(body, values=list(SCAN_LIMITS), state="readonly", width=22)
+        limit.set(next((name for name, value in SCAN_LIMITS.items() if value == self.scan_timeout_seconds),
+                       next(iter(SCAN_LIMITS))))
+        limit.pack(anchor="w")
+
+        def apply():
+            self.scan_timeout_seconds = SCAN_LIMITS[limit.get()]
+            self.refresh_tracks()
+            dialog.destroy()
+
+        self.button(body, "Use time limit", apply, primary=True).pack(anchor="w", pady=(12, 0))
+        dialog.grab_set()
+        limit.focus_set()
 
     def toggle_advanced(self):
         if self.advanced.winfo_manager():
@@ -262,7 +307,8 @@ class Desktop:
             self.process = subprocess.Popen(
                 scan_command(self.video, self.captions, PROFILES[self.profile.get()], lang, target,
                              audio_stream=self.audio_choice, subtitle_stream=self.subtitle_choice,
-                             subtitle_count_mode=self.subtitle_count_mode),
+                             subtitle_count_mode=self.subtitle_count_mode,
+                             timeout_seconds=self.scan_timeout_seconds),
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=self.output_log, stderr=subprocess.STDOUT,
                 env={**os.environ, "YMD_PORTABLE_LOG": str(self.scan_log)},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -308,8 +354,10 @@ class Desktop:
             self.review_button.configure(state="normal")
             counts = self.report_data["summary"]["counts"]
             status = "Scan incomplete" if code else "Scan finished"
-            self.status.configure(text=f"{status}  |  {counts['warn']} review notes  ·  {counts['fail']} failed",
-                                  fg="#ffc578" if code or counts["warn"] or counts["fail"] else ACCENT)
+            scanned = f"{status}  |  {counts['warn']} review notes  ·  {counts['fail']} failed"
+            if code:
+                scanned += "\n" + scan_incomplete_reason(self.report_data)
+            self.status.configure(text=scanned, fg="#ffc578" if code or counts["warn"] or counts["fail"] else ACCENT)
         else:
             self.status.configure(text="Scan did not produce a report.", fg="#ffc578")
             messagebox.showerror("Preflight did not finish", output or f"Process returned {code}.")
@@ -319,7 +367,8 @@ class Desktop:
         sub = (self.captions.name if self.captions else
                "No captions selected" if self.subtitle_choice is None else f"Embedded text track #{self.subtitle_choice}")
         count = "  ·  Attached marks not counted" if self.subtitle_count_mode != "codepoints" else ""
-        self.track_status.configure(text=f"{self.profile.get()} profile  ·  {aud}  ·  {sub}{count}")
+        budget = f"  ·  {self.scan_timeout_seconds // 60} min limit" if self.scan_timeout_seconds != 300 else ""
+        self.track_status.configure(text=f"{self.profile.get()} profile  ·  {aud}  ·  {sub}{count}{budget}")
 
     def choose_tracks(self):
         if not self.video:
@@ -452,6 +501,7 @@ class Desktop:
         profile = PROFILES[self.profile.get()]
         lang = "ar" if self.language.get() == "Arabic" else "en"
         subtitle_count_mode = self.subtitle_count_mode
+        timeout_seconds = self.scan_timeout_seconds
         dialog = tk.Toplevel(self.root, bg=BG)
         dialog.title("Batch queue")
         dialog.geometry("895x510")
@@ -462,6 +512,8 @@ class Desktop:
         scope = "Uses default audio and matching external SRT. Double-click a completed result."
         if subtitle_count_mode != "codepoints":
             scope += "\nCaption length does not count attached marks."
+        if timeout_seconds != 300:
+            scope += f"  ·  {timeout_seconds // 60} min decoding limit per video."
         self.label(body, scope, 11, color=SUB).pack(anchor="w", pady=7)
         box = tk.Frame(body)
         box.pack(fill="both", expand=True)
@@ -483,15 +535,15 @@ class Desktop:
         self.run_button.configure(state="disabled")
         pool = ThreadPoolExecutor(max_workers=1)
 
-        def scan(entry):
+        def scan(entry, decode_budget):
             if entry.error:
                 return "Skipped: " + entry.error, None
             try:
                 signature = source_signature(entry.video)
                 entry.output.mkdir(parents=True, exist_ok=True)
                 run = subprocess.run(scan_command(entry.video, entry.subtitles, profile, lang, entry.output,
-                                                  subtitle_count_mode=subtitle_count_mode),
-                                     cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=370,
+                                                  subtitle_count_mode=subtitle_count_mode, timeout_seconds=decode_budget),
+                                     cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=decode_budget + 70,
                                      env={**os.environ, "YMD_PORTABLE_LOG": str(entry.output / "scan.log")},
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 if source_signature(entry.video) != signature:
@@ -508,10 +560,11 @@ class Desktop:
                 data = read_report(report_json)
                 counts = data["summary"]["counts"]
                 if run.returncode:
-                    warnings = data.get("analysis", {}).get("warnings") or ()
-                    return "Incomplete" + (": " + str(warnings[-1]) if warnings else ""), signature
+                    return "Incomplete: " + scan_incomplete_reason(data), signature
                 return f"{counts['warn']} review · {counts['fail']} failed", signature
-            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            except subprocess.TimeoutExpired:
+                return f"Not scanned: queue worker exceeded its {decode_budget + 70:g}-second limit.", None
+            except (OSError, ValueError) as exc:
                 why = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
                 return "Not scanned: " + why, None
 
@@ -560,12 +613,12 @@ class Desktop:
         def queue_title():
             title.configure(text=f"Queue finished · {len(signatures)}/{len(entries)} reports")
 
-        def scan_one(index, on_finish):
+        def scan_one(index, on_finish, *, decode_budget=timeout_seconds):
             item, entry = items[index], entries[index]
             view.set(item, "status", "Scanning…")
             view.see(item)
             selected_details()
-            future = pool.submit(scan, entry)
+            future = pool.submit(scan, entry, decode_budget)
 
             def poll():
                 if not future.done():
@@ -614,7 +667,7 @@ class Desktop:
                 set_busy(False)
                 queue_title()
 
-            scan_one(index, done)
+            scan_one(index, done, decode_budget=self.scan_timeout_seconds)
 
         def close_batch():
             if busy_here["active"]:
