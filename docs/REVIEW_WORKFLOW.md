@@ -12,6 +12,12 @@ In the desktop result, click a mark on the strip above the list to jump to that 
 
 From the findings list, use ↑/↓ to change findings, Enter to start or pause the silent preview, and Esc to go back to the still frame. The shortcuts do not change review decisions or play audio.
 
+Use **Save HTML…** in desktop review to keep a self-contained copy of the
+original scan report in a folder you choose. It does not copy the video, embed
+playback, or export local review decisions. An existing file is never replaced;
+choose a new filename. Review the report for client-identifying filenames
+before sharing outside your team.
+
 Ask opt-in editors to review one owned or authorized export with their usual
 workflow and then with YMD (or reverse the order and use comparable exports to
 reduce learning effects). Record time to the first actionable finding, number of

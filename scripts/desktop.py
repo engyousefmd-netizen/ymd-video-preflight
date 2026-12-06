@@ -101,6 +101,25 @@ def track_label(track: dict) -> str:
                                        track.get("codec"), "default" if track.get("default") else None) if x)
 
 
+def save_html_copy(source: Path, destination: Path) -> None:
+    """Export the existing self-contained report, never replacing another file."""
+    if destination.suffix.lower() not in (".html", ".htm"):
+        raise ValueError("Choose a file ending in .html.")
+    created = None
+    try:
+        with source.open("rb") as original, destination.open("xb") as copy:
+            created = os.fstat(copy.fileno())
+            shutil.copyfileobj(original, copy)
+    except OSError:
+        if created is not None:
+            try:
+                if os.path.samestat(created, destination.lstat()):
+                    destination.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def state_dir() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))) / "ymd-preflight" / "review"
 
@@ -1221,7 +1240,27 @@ class Desktop:
         results.bind("<Return>", keyboard_preview)
         results.bind("<Escape>", keyboard_still)
         preview.after_idle(results.focus_set)
+        def save_report():
+            target = filedialog.asksaveasfilename(parent=preview, title="Save a new HTML report copy",
+                                                initialfile=source_path.stem + "-preflight.html",
+                                                defaultextension=".html", filetypes=[("HTML report", "*.html")],
+                                                confirmoverwrite=False)
+            if not target:
+                return
+            try:
+                save_html_copy(report_path, Path(target))
+            except FileExistsError:
+                messagebox.showerror("Choose a new filename", "That file already exists. Nothing was overwritten.",
+                                     parent=preview)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Could not save the report", str(exc), parent=preview)
+            else:
+                save_button.configure(text="Saved HTML")
+                preview.after(1800, lambda: save_button.configure(text="Save HTML…"))
+
         ttk.Button(footer, text="Open full HTML report", command=lambda: webbrowser.open(report_path.as_uri())).pack(side="left", ipady=7)
+        save_button = ttk.Button(footer, text="Save HTML…", command=save_report)
+        save_button.pack(side="left", padx=(8, 0), ipady=7)
 
         def set_timeline():
             dialog = tk.Toplevel(preview, bg=BG)
@@ -1274,7 +1313,7 @@ class Desktop:
             preview.destroy()
 
         ttk.Button(footer, text="Back", command=close_review).pack(side="left", padx=9, ipady=7)
-        self.label(footer, "↑/↓ Findings  ·  Enter Preview  ·  Esc Still", 10, color=SUB).pack(side="right")
+        self.label(footer, "↑/↓ Select  ·  Enter Preview  ·  Esc Still", 10, color=SUB).pack(side="right")
         preview.protocol("WM_DELETE_WINDOW", close_review)
         self.review_windows.append(close_review)
 

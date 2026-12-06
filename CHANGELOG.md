@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Save a self-contained HTML report copy from desktop review without relying on the temporary scan directory or overwriting a file.
+
 - Make the desktop decode time limit configurable and show why an incomplete scan stopped.
 
 - Offer an opt-in caption reading count that excludes attached nonspacing marks. The old code-point threshold remains the default and comparisons guard against mixed rules.
