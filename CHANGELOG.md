@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Review findings with arrow keys, Enter for the silent preview and Esc for the still frame.
+
 - Explain that black alerts cover mostly dark frames too. Keep thresholds and existing saved review decisions unchanged.
 
 - Keep the review controls and frame visible at the minimum window size, including during inline playback.
