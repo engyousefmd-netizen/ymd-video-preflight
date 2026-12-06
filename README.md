@@ -35,6 +35,12 @@ Get FFmpeg from [the official download page](https://ffmpeg.org/download.html). 
 
 **First time?** Try the included sample from the extracted repository: `python3 scripts/try_demo.py` on macOS/Linux, or `py scripts/try_demo.py` on Windows. Add `--language ar` for Arabic. It prints the path to an offline HTML report, writes to a new folder on each run, and never touches the sample files.
 
+### Desktop launcher (no command typing after launch)
+
+With Python's **Tkinter** installed, run `python3 scripts/desktop.py` on macOS/Linux or `py scripts/desktop.py` on Windows. Select a local video, optionally select an SRT, choose a delivery profile and language, and click **Run checks → View results**. The launcher runs the same scanner and opens its offline HTML report; it doesn't upload or rewrite media. Python, FFmpeg and ffprobe are still required. Some Linux distributions package Tkinter separately as `python3-tk`.
+
+### Command line
+
 From the extracted project directory, no package installation is necessary:
 
 ```bash
