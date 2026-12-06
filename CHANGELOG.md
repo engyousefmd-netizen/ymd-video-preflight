@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an optional Tk desktop launcher for choosing a video and SRT, selecting a profile, and reviewing the real scanner results.
+
 - Bound picture and sound cues to their own selected streams when duration is known, and flag captions that outlast picture even if the soundtrack continues.
 - Add a no-install demo entry point for the included synthetic media.
 - Put failures and warnings first in the HTML table, add Arabic finding details, and use dBTP for true peak.
