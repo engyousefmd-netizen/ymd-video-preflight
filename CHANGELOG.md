@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Jump from a desktop finding to its decoded local frame; copy export-relative time or play a short context clip.
+- Combine coincident media warnings in the desktop preview and add parsed SRT ranges to timed subtitle findings.
+
 - Add an optional Tk desktop launcher for choosing a video and SRT, selecting a profile, and reviewing the real scanner results.
 
 - Bound picture and sound cues to their own selected streams when duration is known, and flag captions that outlast picture even if the soundtrack continues.
