@@ -9,7 +9,7 @@ except ImportError:
     tkinter = None
 
 if tkinter is not None:
-    from scripts.desktop import format_time, scan_command
+    from scripts.desktop import finding_markers, format_time, scan_command
 
 
 @unittest.skipIf(tkinter is None, "optional Tkinter is not installed")
@@ -30,3 +30,15 @@ class DesktopCommandTests(unittest.TestCase):
 
     def test_clip_times_do_not_roll_over_after_an_hour(self):
         self.assertEqual(format_time(3600.125), "60:00.125")
+
+
+    def test_timeline_groups_overlapping_marks_without_losing_rows(self):
+        marks = finding_markers([("last", 10), ("first", 0), ("cue", .5), ("middle", 5)], 10, 124)
+        self.assertEqual(marks, [(12, ["first", "cue"]), (62, ["middle"]), (112, ["last"])])
+
+    def test_timeline_excludes_untimed_and_outside_picture_findings(self):
+        rows = [("format", None), ("late audio", 11), ("bad", float("nan")), ("earlier", -.5), ("cut", 7)]
+        self.assertEqual(finding_markers(rows, 10, 124), [(82, ["cut"])])
+        self.assertEqual(finding_markers(rows, None, 124), [])
+        self.assertEqual(finding_markers(rows, float("inf"), 124), [])
+        self.assertEqual(finding_markers(rows, 10, 30), [])

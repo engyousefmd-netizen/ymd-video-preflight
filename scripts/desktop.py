@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import base64
 import json
+import math
 import os
 import shutil
 from pathlib import Path
@@ -41,6 +42,24 @@ def format_time(seconds: float) -> str:
     total = round(seconds * 1000)
     mins, remainder = divmod(total, 60_000)
     return f"{mins:02d}:{remainder // 1000:02d}.{remainder % 1000:03d}"
+
+
+def finding_markers(timed_rows, duration, width, *, pad=12, spacing=12):
+    """Group nearby finding starts without inventing times for untimed alerts."""
+    span = width - 2 * pad
+    if not duration or not math.isfinite(duration) or duration <= 0 or span < spacing:
+        return []
+    valid = sorted(((seconds, item) for item, seconds in timed_rows
+                    if seconds is not None and math.isfinite(seconds) and 0 <= seconds <= duration),
+                   key=lambda pair: pair[0])
+    markers = []
+    for seconds, item in valid:
+        x = pad + round(span * (seconds / duration))
+        if markers and x - markers[-1][0] < spacing:
+            markers[-1][1].append(item)
+        else:
+            markers.append((x, [item]))
+    return markers
 
 
 def scan_command(video: Path, captions: Path | None, profile: str,
@@ -666,6 +685,9 @@ class Desktop:
                                 activebackground=BG, activeforeground=INK, selectcolor=PANEL,
                                 font=(self.font, 10), relief="flat", borderwidth=0)
         toggle.pack(side="right")
+        strip = tk.Canvas(table, height=42, bg=PANEL, highlightthickness=0,
+                          takefocus=False, cursor="hand2", name="findings_timeline")
+        strip.pack(fill="x", pady=(0, 6))
         listing = tk.Frame(table, bg=BG)
         listing.pack(fill="both", expand=True)
         results = ttk.Treeview(listing, show="headings", columns=("kind", "location", "decision"), selectmode="browse")
@@ -977,6 +999,56 @@ class Desktop:
         decision_box = ttk.Combobox(actions, values=list(decision_ids), width=10, state="disabled")
         decision_box.pack(side="left", padx=6)
 
+        strip_markers = []
+
+        def draw_findings_timeline(_event=None):
+            strip_markers.clear()
+            width = strip.winfo_width()
+            strip.delete("all")
+            if width < 60:
+                return
+            visible = results.get_children()
+            markers = finding_markers(((item, rows[item].start) for item in visible if item in rows),
+                                       duration, width)
+            if not markers:
+                strip.create_text(12, 20, anchor="w", text="No timed findings in the shown rows",
+                                  fill=SUB, font=(self.font, 9))
+                strip.configure(cursor="")
+                return
+            strip.configure(cursor="hand2")
+            strip.create_line(12, 16, width - 12, 16, fill=SUB)
+            selected = results.selection()
+
+            for x, items in markers:
+                size = 5 if len(items) > 1 else 3
+                color = INK if selected and selected[0] in items else ACCENT
+                strip.create_rectangle(x - size, 6, x + size, 25, fill=color, outline="")
+                strip_markers.append((x, items))
+            strip.create_text(12, 36, anchor="w", text="00:00", fill=SUB, font=(self.font, 8))
+            strip.create_text(width - 12, 36, anchor="e", text=format_time(duration),
+                              fill=SUB, font=(self.font, 8))
+            if width > 270:
+                strip.create_text(width / 2, 36, text="Click marks · click again to cycle",
+                                  fill=SUB, font=(self.font, 8))
+
+        def jump_from_timeline(event):
+            if not 4 <= event.y <= 28:
+                return
+            marker = min(strip_markers, key=lambda entry: abs(entry[0] - event.x), default=None)
+            if marker is None or abs(marker[0] - event.x) > 5:
+                return
+            items = marker[1]
+            current = results.selection()
+            index = (items.index(current[0]) + 1) % len(items) if current and current[0] in items else 0
+            item = items[index]
+            results.selection_set(item)
+            results.focus(item)
+            results.see(item)
+            results.focus_set()
+
+        strip.bind("<Configure>", draw_findings_timeline)
+        strip.bind("<Button-1>", jump_from_timeline)
+
         def filter_findings():
             visible = 0
             pending = 0
@@ -998,6 +1070,7 @@ class Desktop:
             if previous and previous[0] not in results.get_children():
                 results.selection_remove(previous)
                 select()
+            draw_findings_timeline()
 
         def save_decision(_event=None):
             selected = results.selection()
@@ -1015,7 +1088,11 @@ class Desktop:
         toggle.configure(command=filter_findings)
         filter_findings()
         decision_box.bind("<<ComboboxSelected>>", save_decision)
-        results.bind("<<TreeviewSelect>>", select)
+        def select_and_draw(event):
+            select(event)
+            draw_findings_timeline()
+
+        results.bind("<<TreeviewSelect>>", select_and_draw)
         footer = tk.Frame(box, bg=BG)
         footer.pack(fill="x", pady=(10, 0))
         self.button(footer, "Open full HTML report", lambda: webbrowser.open(report_path.as_uri())).pack(side="left")
