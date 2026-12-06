@@ -1,0 +1,69 @@
+# Build and smoke-test an unsigned Windows x64 portable ZIP.
+# Run from the repository using Python 3.12 x64 with Tk and PyInstaller 6.x.
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..")
+$root = (Get-Location).Path
+$expectedVersion = "0.2.0"
+$version = (& python -c "import ymd_preflight; print(ymd_preflight.__version__)").Trim()
+if ($LASTEXITCODE -or $version -ne $expectedVersion) { throw "Expected application version $expectedVersion." }
+$bits = (& python -c "import struct; print(8*struct.calcsize('P'))").Trim()
+if ($LASTEXITCODE -or $bits -ne "64") { throw "Use x64 Python." }
+$ffmpeg = (Get-Command ffmpeg -CommandType Application -ErrorAction Stop).Source
+$ffprobe = (Get-Command ffprobe -CommandType Application -ErrorAction Stop).Source
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name YMDVideoPreflight --paths . `
+    --add-data "examples/media:examples/media" --distpath dist --workpath build/portable --specpath build/portable scripts/portable_entry.py
+if ($LASTEXITCODE) { throw "PyInstaller failed: $LASTEXITCODE" }
+
+$bundle = Join-Path $root "dist/YMDVideoPreflight"
+$exe = Join-Path $bundle "YMDVideoPreflight.exe"
+Copy-Item LICENSE (Join-Path $bundle "LICENSE-YMD.txt")
+Copy-Item docs/PORTABLE.md (Join-Path $bundle "START-HERE.md")
+Copy-Item docs/RELEASE_NOTES_0.2.0.md (Join-Path $bundle "RELEASE-NOTES.md")
+python scripts/portable_notices.py $bundle
+if ($LASTEXITCODE) { throw "Could not stage third-party license notices." }
+if (Get-ChildItem -Recurse $bundle -Include ffmpeg.exe,ffprobe.exe,ffplay.exe) {
+    throw "The ZIP must not accidentally redistribute FFmpeg."
+}
+
+# Check the frozen app can create its real window and that --cli performs a
+# real media scan using the system FFmpeg. All smoke files are outside the ZIP.
+$smoke = Join-Path $root "build/portable-smoke"
+if (Test-Path $smoke) { Remove-Item $smoke -Recurse -Force }
+New-Item -ItemType Directory $smoke | Out-Null
+$env:YMD_PORTABLE_LOG = Join-Path $smoke "portable-process.log"
+$probePath = Join-Path $smoke "window.json"
+$proc = Start-Process -FilePath $exe -ArgumentList @("--portable-smoke", "--output", "`"$probePath`"") -PassThru
+try {
+    if (!$proc.WaitForExit(45000)) { $proc.Kill(); throw "Portable window startup timed out." }
+    if ($proc.ExitCode -ne 0) { throw "Portable window startup failed: $($proc.ExitCode)" }
+    $window = Get-Content $probePath -Raw | ConvertFrom-Json
+    if (!$window.frozen -or !$window.tk -or !$window.window_title -or !$window.ffmpeg -or !$window.ffprobe -or $window.version -ne $version) {
+        throw "Portable window failed the smoke check."
+    }
+
+    $inputVideo = Join-Path $smoke "sample video.mp4"
+    $inputSrt = Join-Path $smoke "sample captions.srt"
+    Copy-Item examples/media/synthetic-review.mp4 $inputVideo
+    Copy-Item examples/media/captions.srt $inputSrt
+    $before = (Get-FileHash $inputVideo -Algorithm SHA256).Hash
+    $out = Join-Path $smoke "reports"
+    $proc = Start-Process -FilePath $exe -ArgumentList @("--cli", "`"$inputVideo`"", "--srt", "`"$inputSrt`"", "--output", "`"$out`"", "--fail-on", "never") -PassThru
+    if (!$proc.WaitForExit(90000)) { $proc.Kill(); throw "Portable sample scan timed out." }
+    if ($proc.ExitCode -ne 0) { throw "Portable sample scan failed: $($proc.ExitCode)" }
+    $report = Get-Content (Join-Path $out "report.json") -Raw | ConvertFrom-Json
+    if (!$report.analysis.full_scan -or !$report.events.black.Count -or !$report.subtitles.issues.Count -or
+        !(Test-Path (Join-Path $out "report.html")) -or (Get-FileHash $inputVideo -Algorithm SHA256).Hash -ne $before) {
+        throw "Portable sample did not generate the expected report or changed the input."
+    }
+} catch {
+    if (Test-Path $env:YMD_PORTABLE_LOG) { Get-Content $env:YMD_PORTABLE_LOG }
+    throw
+} finally {
+    Remove-Item Env:YMD_PORTABLE_LOG -ErrorAction SilentlyContinue
+}
+
+$zip = Join-Path $root "dist/YMD-Video-Preflight-v$version-Windows-x64-Portable.zip"
+Compress-Archive -Path $bundle -DestinationPath $zip -CompressionLevel Optimal -Force
+$sum = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+"$sum  $(Split-Path $zip -Leaf)" | Set-Content -Encoding ascii "$zip.sha256"
+Write-Host "Verified window and sample scan; packaged $zip."

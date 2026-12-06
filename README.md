@@ -8,7 +8,7 @@
 
 An early-stage, MIT-licensed command-line tool for small video-editing teams. It turns FFmpeg measurements and SRT checks into a timestamped review report, without uploading footage or changing the source file.
 
-Version **0.1.0** is an initial implementation. The supplied demonstration uses synthetic media; real-world feedback and maintainer review are welcome.
+This is an early alpha intended for local testing before delivery. The supplied demonstration uses synthetic media; real-world feedback and maintainer review are welcome.
 
 ## What it does
 
@@ -40,6 +40,14 @@ Get FFmpeg from [the official download page](https://ffmpeg.org/download.html). 
 With Python's **Tkinter** installed, run `python3 scripts/desktop.py` on macOS/Linux or `py scripts/desktop.py` on Windows. Select a local video, optionally select an SRT, choose a delivery profile and language, and click **Run checks → View results**. The launcher runs the same scanner and opens its offline HTML report; it doesn't upload or rewrite media. Python, FFmpeg and ffprobe are still required. Some Linux distributions package Tkinter separately as `python3-tk`.
 
 In **View results**, click a timed finding to see the matching frame from the local export. **Play context ±3s** creates a short local MP4 review clip, using the selected video and audio streams; it uses ffplay if present and otherwise opens the clip in the browser. The frame is rendered with FFmpeg, and the optional clip needs an FFmpeg build with libx264 and AAC support. **Copy time** copies the export-relative timestamp. Findings with matching boundaries are grouped in the desktop preview; all individual detections remain in the full report. Compare with your editing timeline manually if it uses an offset or drop-frame timecode.
+
+### Review workflow
+
+- **Audio / captions** shows the real container stream indexes and lets you select one audio track and either an embedded text subtitle track or an external UTF-8 SRT. Check the other audio tracks separately if the delivery contains mixes. Bitmap and burned-in subtitles are not audited.
+- The result list groups warnings for the same caption cue. Mark a finding **Open**, **Intentional**, or **Fixed**. Decisions stay in local app data, keyed to the reviewed source bytes and finding; they do not overwrite the report.
+- **Timeline timecode** accepts the export's first timecode and the editing timeline frame rate. **Copy time** then copies non-drop timeline timecode. This assumes constant timeline speed; it is not a drop-frame, VFR, or edit-conform service.
+- **Compare reports** compares complete, compatible scans only after you confirm the cut and timing did not change. “No longer flagged” still needs human review.
+- **Batch queue** scans up to 100 local videos one at a time into distinct report folders. A file error does not stop the queue. It uses default audio and a unique matching external SRT when found.
 
 ### Command line
 

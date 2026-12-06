@@ -4,6 +4,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import base64
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -16,10 +17,14 @@ import webbrowser
 if __package__ in (None, ""):  # Also runnable directly from a source checkout.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from ymd_preflight import __version__
+from ymd_preflight.core import inspect_streams
+from ymd_preflight.review_state import DecisionStore, timeline_timecode
+from ymd_preflight.workflow import compare_reports, prepare_batch, read_report
 from ymd_preflight.review import clamp_time, context_clip, findings, preview_frame, source_signature
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 SAMPLE = ROOT / "examples" / "media"
 BG, PANEL, INK, SUB, ACCENT = "#14201f", "#223331", "#f2f7f4", "#c6d2ce", "#d6edab"
 PROFILES = {
@@ -37,12 +42,27 @@ def format_time(seconds: float) -> str:
 
 
 def scan_command(video: Path, captions: Path | None, profile: str,
-                 language: str, output: Path) -> list[str]:
-    command = [sys.executable, "-m", "ymd_preflight", str(video), "--output", str(output),
+                 language: str, output: Path, *, audio_stream: int | None = None,
+                 subtitle_stream: int | None = None) -> list[str]:
+    entry = [sys.executable, "--cli"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "ymd_preflight"]
+    command = entry + [str(video), "--output", str(output),
                "--profile", profile, "--language", language, "--fail-on", "never"]
     if captions is not None:
         command.extend(["--srt", str(captions)])
+    if audio_stream is not None:
+        command.extend(["--audio-stream", str(audio_stream)])
+    if subtitle_stream is not None:
+        command.extend(["--subtitle-stream", str(subtitle_stream)])
     return command
+
+
+def track_label(track: dict) -> str:
+    return " · ".join(str(x) for x in (f"#{track['index']}", track.get("language"), track.get("title"),
+                                       track.get("codec"), "default" if track.get("default") else None) if x)
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))) / "ymd-preflight" / "review"
 
 
 class Desktop:
@@ -58,6 +78,7 @@ class Desktop:
         self.report_data: dict | None = None
         self.scan_source: Path | None = None
         self.scan_signature: tuple[int, int, int, int] | None = None
+        self.scan_log: Path | None = None
         self.process: subprocess.Popen | None = None
         self.output_log = None
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -65,6 +86,10 @@ class Desktop:
         self.container = tk.Frame(window, bg=BG)
         self.container.pack(fill="both", expand=True, padx=50, pady=35)
         self.inputs = []
+        self.audio_choice = None
+        self.subtitle_choice = None
+        self.batch_busy = False
+        self.review_windows = []
         self.build()
 
     def label(self, parent, text: str, size=16, *, color=INK, bold=False, bg=BG):
@@ -80,17 +105,17 @@ class Desktop:
 
     def build(self):
         c = self.container
-        self.label(c, "YMD  /  LOCAL VIDEO QC", 12, color=ACCENT, bold=True).pack(anchor="w")
+        self.label(c, f"YMD  /  LOCAL VIDEO QC  ·  v{__version__}", 12, color=ACCENT, bold=True).pack(anchor="w")
         self.label(c, "Video Preflight", 34, bold=True).pack(anchor="w", pady=(5, 4))
         self.label(c, "Choose an export and review the timestamps before delivery.", color=SUB).pack(anchor="w")
         form = tk.Frame(c, bg=BG)
-        form.pack(fill="x", pady=(29, 17))
+        form.pack(fill="x", pady=(21, 10))
         form.grid_columnconfigure(1, weight=1)
         self.video_name = self.make_file_row(form, "1  Video", 0, "Choose video", lambda: self.pick(False))
         self.srt_name = self.make_file_row(form, "2  SRT captions", 1, "Choose SRT", lambda: self.pick(True))
         options = tk.Frame(c, bg=BG)
-        options.pack(fill="x", pady=(7, 22))
-        self.label(options, "3  Delivery profile", 15, bold=True).pack(side="left", padx=(0, 16))
+        options.pack(fill="x", pady=(4, 8))
+        self.label(options, "3  Profile", 15, bold=True).pack(side="left", padx=(0, 16))
         self.profile = ttk.Combobox(options, values=list(PROFILES), state="readonly",
                                     font=(self.font, 15), width=19)
         self.profile.set("General")
@@ -100,6 +125,11 @@ class Desktop:
                                      font=(self.font, 15), width=12)
         self.language.set("English")
         self.language.pack(side="left", ipady=5)
+        self.track_button = self.button(options, "Audio / captions", self.choose_tracks)
+        self.track_button.pack(side="left", padx=12)
+        self.inputs.append(self.track_button)
+        self.track_status = self.label(c, "Default audio · no embedded captions selected", 11, color=SUB)
+        self.track_status.pack(anchor="w", pady=(0, 9))
         actions = tk.Frame(c, bg=BG)
         actions.pack(fill="x", pady=(3, 15))
         self.run_button = self.button(actions, "Run checks", self.run, primary=True)
@@ -107,6 +137,11 @@ class Desktop:
         self.review_button = self.button(actions, "View results", self.review)
         self.review_button.pack(side="left", padx=12)
         self.review_button.configure(state="disabled")
+        self.batch_button = self.button(actions, "Batch queue", self.batch)
+        self.batch_button.pack(side="left", padx=(0, 12))
+        self.compare_button = self.button(actions, "Compare reports", self.compare)
+        self.compare_button.pack(side="left")
+        self.inputs.extend((self.batch_button, self.compare_button))
         self.status = self.label(c, "No files uploaded. The source stays unchanged.", 14, color=SUB)
         self.status.pack(anchor="w", pady=(6, 0))
 
@@ -128,13 +163,16 @@ class Desktop:
             return
         if subtitle:
             self.captions = Path(file)
+            self.subtitle_choice = None
             self.srt_name.configure(text=self.captions.name, fg=INK)
         else:
             self.video = Path(file)
             self.captions = None
+            self.audio_choice = self.subtitle_choice = None
             self.video_name.configure(text=self.video.name, fg=INK)
             self.srt_name.configure(text="Optional", fg=SUB)
         self.review_button.configure(state="disabled")
+        self.refresh_tracks()
         self.status.configure(text="Ready to run local checks.")
 
     def run(self):
@@ -148,11 +186,14 @@ class Desktop:
             self.scan_signature = source_signature(self.video)
             target = Path(tempfile.mkdtemp(prefix="ymd-preflight-"))
             self.report = target / "report.html"
+            self.scan_log = target / "scan.log"
             lang = "ar" if self.language.get() == "Arabic" else "en"
             self.output_log = tempfile.TemporaryFile()
             self.process = subprocess.Popen(
-                scan_command(self.video, self.captions, PROFILES[self.profile.get()], lang, target),
+                scan_command(self.video, self.captions, PROFILES[self.profile.get()], lang, target,
+                             audio_stream=self.audio_choice, subtitle_stream=self.subtitle_choice),
                 cwd=ROOT, stdin=subprocess.DEVNULL, stdout=self.output_log, stderr=subprocess.STDOUT,
+                env={**os.environ, "YMD_PORTABLE_LOG": str(self.scan_log)},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError as exc:
@@ -179,6 +220,9 @@ class Desktop:
         output = self.output_log.read(50_000).decode(errors="replace")
         self.output_log.close()
         self.output_log = None
+        if not output.strip() and self.scan_log and self.scan_log.is_file():
+            with self.scan_log.open("rb") as fp:
+                output = fp.read(50_000).decode(errors="replace")
         self.process = None
         self.run_button.configure(state="normal")
         for widget in self.inputs:
@@ -199,12 +243,265 @@ class Desktop:
             self.status.configure(text="Scan did not produce a report.", fg="#ffc578")
             messagebox.showerror("Preflight did not finish", output or f"Process returned {code}.")
 
+    def refresh_tracks(self):
+        aud = "Default audio" if self.audio_choice is None else f"Audio track #{self.audio_choice}"
+        sub = (self.captions.name if self.captions else
+               "No captions selected" if self.subtitle_choice is None else f"Embedded text track #{self.subtitle_choice}")
+        self.track_status.configure(text=f"{aud}  ·  {sub}")
+
+    def choose_tracks(self):
+        if not self.video:
+            self.status.configure(text="Choose a video first.", fg="#ffc578")
+            return
+        chosen_source = self.video
+        dialog = tk.Toplevel(self.root, bg=BG)
+        dialog.title("Audio and subtitle tracks")
+        dialog.transient(self.root)
+        body = tk.Frame(dialog, bg=BG, padx=24, pady=21)
+        body.pack(fill="both", expand=True)
+        title = self.label(body, "Reading tracks…", 15, bold=True)
+        title.pack(anchor="w")
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(inspect_streams, chosen_source)
+        dialog.grab_set()
+
+        def poll():
+            if not dialog.winfo_exists():
+                return
+            if not future.done():
+                dialog.after(80, poll)
+                return
+            try:
+                tracks = future.result()
+            except Exception as exc:
+                title.configure(text=str(exc))
+                self.button(body, "Close", dialog.destroy).pack(anchor="w", pady=10)
+                return
+            title.configure(text="Choose what to check")
+            audios = {"Automatic / default": None}
+            audios.update({track_label(t): t["index"] for t in tracks["audio"]})
+            subs = {"No embedded subtitles": None}
+            subs.update({track_label(t): t["index"] for t in tracks["subtitles"] if t["supported"]})
+            unavailable = [track_label(t) for t in tracks["subtitles"] if not t["supported"]]
+            for label in ("Audio stream", "Text subtitles"):
+                self.label(body, label, 12, color=SUB).pack(anchor="w", pady=(10, 0))
+                items, current = (audios, self.audio_choice) if label == "Audio stream" else (subs, self.subtitle_choice)
+                combo = ttk.Combobox(body, values=list(items), width=48, state="readonly")
+                combo.set(next((key for key, value in items.items() if value == current), next(iter(items))))
+                combo.pack(fill="x")
+                if label == "Audio stream":
+                    audio_box = combo
+                else:
+                    subtitle_box = combo
+            note = ("Selecting embedded captions replaces the external SRT selection. "
+                    "Bitmap subtitle tracks aren't text checks.")
+            if unavailable:
+                note += "\nNot supported: " + ", ".join(unavailable)
+            tk.Label(body, text=note, bg=BG, fg=SUB, wraplength=470, justify="left").pack(anchor="w", pady=8)
+
+            def apply():
+                self.audio_choice = audios[audio_box.get()]
+                self.subtitle_choice = subs[subtitle_box.get()]
+                if self.subtitle_choice is not None:
+                    self.captions = None
+                    self.srt_name.configure(text=f"Embedded text track #{self.subtitle_choice}", fg=INK)
+                elif self.captions is None:
+                    self.srt_name.configure(text="Optional", fg=SUB)
+                self.review_button.configure(state="disabled")
+                self.refresh_tracks()
+                dialog.destroy()
+
+            self.button(body, "Use selected tracks", apply, primary=True).pack(anchor="w", pady=(6, 0))
+
+        pool.shutdown(wait=False)
+        dialog.after(80, poll)
+
+    def compare(self):
+        pick = {"filetypes": [("YMD JSON report", "*.json")], "parent": self.root}
+        before = filedialog.askopenfilename(title="Choose the earlier report", **pick)
+        if not before:
+            return
+        after = filedialog.askopenfilename(title="Choose the newer report", **pick)
+        if not after:
+            return
+        if not messagebox.askyesno("Same edit and timeline?", "Only compare the same cut and timing.\n"
+                                   "Did both exports use the same timeline with no trims, inserts or timing changes?",
+                                   parent=self.root, default="no"):
+            return
+        try:
+            comparison = compare_reports(read_report(Path(before)), read_report(Path(after)), unchanged_cut=True)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Reports cannot be compared", str(exc), parent=self.root)
+            return
+        dialog = tk.Toplevel(self.root, bg=BG)
+        dialog.title("Compare two reviews")
+        dialog.geometry("850x540")
+        body = tk.Frame(dialog, bg=BG, padx=22, pady=15)
+        body.pack(fill="both", expand=True)
+        self.label(body, "Comparison for the same cut", 19, bold=True).pack(anchor="w")
+        self.label(body, "No longer flagged is not approval. Verify the export before delivery.", 11, color=SUB).pack(anchor="w", pady=5)
+        view = ttk.Treeview(body, columns=("result", "finding", "time"), show="headings")
+        for key, title, width in (("result", "Status", 170), ("finding", "Finding", 440), ("time", "Export time", 130)):
+            view.heading(key, text=title, anchor="w")
+            view.column(key, width=width, anchor="w")
+        for label, entries in (("No longer flagged", comparison.fixed), ("Still flagged", comparison.remaining), ("New finding", comparison.new)):
+            for entry in entries:
+                at = "—" if entry.start is None else format_time(entry.start)
+                view.insert("", "end", values=(label, entry.label, at))
+        if not view.get_children():
+            view.insert("", "end", values=("No comparable flags", "—", "—"))
+        scroll = ttk.Scrollbar(body, orient="vertical", command=view.yview)
+        view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        view.pack(fill="both", expand=True)
+
+    def batch(self):
+        files = filedialog.askopenfilenames(parent=self.root, title="Choose exports for the queue",
+                                            filetypes=[("Video files", "*.mp4 *.mov *.mkv *.webm *.avi *.m4v"), ("All files", "*")])
+        if not files:
+            return
+        if len(files) > 100:
+            messagebox.showerror("Batch queue", "Choose up to 100 exports per queue.", parent=self.root)
+            return
+        folder = filedialog.askdirectory(parent=self.root, title="Choose where to save the batch reports")
+        if not folder:
+            return
+        try:
+            batch_root = Path(tempfile.mkdtemp(prefix="YMD-batch-", dir=folder))
+            entries = prepare_batch([Path(f) for f in files], batch_root)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Batch queue", str(exc), parent=self.root)
+            return
+        profile = PROFILES[self.profile.get()]
+        lang = "ar" if self.language.get() == "Arabic" else "en"
+        dialog = tk.Toplevel(self.root, bg=BG)
+        dialog.title("Batch queue")
+        dialog.geometry("895x510")
+        body = tk.Frame(dialog, bg=BG, padx=23, pady=17)
+        body.pack(fill="both", expand=True)
+        title = self.label(body, f"Queue · {len(entries)} exports", 19, bold=True)
+        title.pack(anchor="w")
+        self.label(body, "Uses default audio and matching external SRT. Double-click a completed result.", 11, color=SUB).pack(anchor="w", pady=7)
+        box = tk.Frame(body)
+        box.pack(fill="both", expand=True)
+        view = ttk.Treeview(box, columns=("video", "status", "captions"), show="headings")
+        for key, wording, width in (("video", "Export", 375), ("status", "Status", 205), ("captions", "Captions / note", 235)):
+            view.heading(key, text=wording, anchor="w")
+            view.column(key, width=width, anchor="w")
+        scroll = ttk.Scrollbar(box, orient="vertical", command=view.yview)
+        view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        view.pack(fill="both", expand=True)
+        items = [view.insert("", "end", values=(e.video.name, "Queued",
+                e.warning or (e.subtitles.name if e.subtitles else "—"))) for e in entries]
+        signatures = {}
+        self.batch_busy = True
+        self.batch_button.configure(state="disabled")
+        self.run_button.configure(state="disabled")
+        pool = ThreadPoolExecutor(max_workers=1)
+
+        def scan(entry):
+            if entry.error:
+                return "Skipped: " + entry.error, None
+            try:
+                signature = source_signature(entry.video)
+                entry.output.mkdir(parents=True, exist_ok=True)
+                run = subprocess.run(scan_command(entry.video, entry.subtitles, profile, lang, entry.output),
+                                     cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=370,
+                                     env={**os.environ, "YMD_PORTABLE_LOG": str(entry.output / "scan.log")},
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if source_signature(entry.video) != signature:
+                    return "Source changed; rescan", None
+                report_json = entry.output / "report.json"
+                if run.returncode and not report_json.is_file():
+                    log = run.stderr or run.stdout
+                    if not log and (entry.output / "scan.log").is_file():
+                        with (entry.output / "scan.log").open("rb") as fp:
+                            log = fp.read(50_000)
+                    lines = [row.strip() for row in log.decode("utf-8", "replace").splitlines() if row.strip()]
+                    reason = (lines[-1] if lines else f"scanner exit {run.returncode}").removeprefix("YMD Preflight: ")
+                    return "Not scanned: " + reason[:130], None
+                data = read_report(report_json)
+                counts = data["summary"]["counts"]
+                if run.returncode:
+                    return "Incomplete", signature
+                return f"{counts['warn']} review · {counts['fail']} failed", signature
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                why = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+                return "Not scanned: " + why, None
+
+        def open_result(_event=None):
+            selected = view.selection()
+            if not selected or selected[0] not in signatures:
+                return
+            entry = entries[items.index(selected[0])]
+            try:
+                data = read_report(entry.output / "report.json")
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Report unavailable", str(exc), parent=dialog)
+                return
+            old = self.report_data, self.report, self.scan_source, self.scan_signature
+            self.report_data, self.report, self.scan_source, self.scan_signature = (
+                data, entry.output / "report.html", entry.video, signatures[selected[0]])
+            try:
+                self.review()
+            finally:
+                self.report_data, self.report, self.scan_source, self.scan_signature = old
+
+        view.bind("<Double-1>", open_result)
+
+        def next_entry(index):
+            if index == len(items):
+                self.batch_busy = False
+                self.run_button.configure(state="normal")
+                self.batch_button.configure(state="normal")
+                title.configure(text=f"Queue finished · {len(signatures)}/{len(entries)} reports")
+                pool.shutdown(wait=False)
+                return
+            item, entry = items[index], entries[index]
+            view.set(item, "status", "Scanning…")
+            view.see(item)
+            future = pool.submit(scan, entry)
+
+            def poll():
+                if not future.done():
+                    dialog.after(100, poll)
+                    return
+                try:
+                    summary, signature = future.result()
+                except Exception as exc:
+                    summary, signature = f"Error: {type(exc).__name__}", None
+                view.set(item, "status", summary)
+                if signature:
+                    signatures[item] = signature
+                next_entry(index + 1)
+
+            dialog.after(100, poll)
+
+        def close_batch():
+            if self.batch_busy:
+                messagebox.showinfo("Batch running", "Wait for the queue to finish before closing.", parent=dialog)
+            else:
+                dialog.destroy()
+
+        self.button(body, "Open selected result", open_result).pack(anchor="w", pady=(8, 0))
+        dialog.protocol("WM_DELETE_WINDOW", close_batch)
+        next_entry(0)
+
     def review(self):
         if not self.report_data or not self.report or not self.scan_source:
             return
         report = self.report_data
         report_path = self.report
         source_path, signature = self.scan_source, self.scan_signature
+        try:
+            decisions = DecisionStore(report_path, report["source"]["sha256"], state_dir=state_dir())
+        except (OSError, ValueError) as exc:
+            messagebox.showwarning("Review decisions unavailable", str(exc), parent=self.root)
+            decisions = None
+        decision_names = {"open": "Open", "intentional": "Intentional", "fixed": "Fixed"}
+        decision_ids = {label: key for key, label in decision_names.items()}
+        timeline = {"start": None, "fps": None}
         video = report.get("video") or {}
         audio = report.get("audio") or {}
         # The selected picture may be shorter than the overall container.
@@ -234,12 +531,14 @@ class Desktop:
         table.grid(row=0, column=0, sticky="nsew", padx=(0, 13))
         panel = tk.Frame(main, bg=PANEL)
         panel.grid(row=0, column=1, sticky="nsew")
-        results = ttk.Treeview(table, show="headings", columns=("kind", "location"), selectmode="browse")
+        results = ttk.Treeview(table, show="headings", columns=("kind", "location", "decision"), selectmode="browse")
         style = ttk.Style(preview)
         style.configure("Treeview", font=(self.font, 11), rowheight=29)
         style.configure("Treeview.Heading", font=(self.font, 11, "bold"))
         results.heading("kind", text="Finding", anchor="w")
         results.heading("location", text="Click to jump", anchor="w")
+        results.heading("decision", text="Review", anchor="w")
+        results.column("decision", width=90, minwidth=73, anchor="w")
         results.column("kind", width=170, minwidth=115, anchor="w")
         results.column("location", width=154, minwidth=100, anchor="w")
         rows = {}
@@ -247,7 +546,11 @@ class Desktop:
             location = format_time(row.start) if row.start is not None else "—"
             if row.cue is not None:
                 location = f"{location} · cue {row.cue}" if row.start is not None else f"Cue {row.cue}"
-            rows[results.insert("", "end", values=(row.kind, location))] = row
+            try:
+                saved = decision_names[decisions.get(row)] if decisions else "Unavailable"
+            except (OSError, ValueError):
+                saved = "Unavailable"
+            rows[results.insert("", "end", values=(row.kind, location, saved))] = row
         if not rows:
             results.insert("", "end", values=("No flagged items", "—"))
         scroll = ttk.Scrollbar(table, orient="vertical", command=results.yview)
@@ -318,8 +621,14 @@ class Desktop:
             active["time"] = None
             copy_button.configure(state="disabled")
             context_button.configure(state="disabled")
+            state = "readonly" if row and decisions else "disabled"
+            decision_box.configure(state=state)
             if not row:
                 return
+            try:
+                decision_box.set(decision_names[decisions.get(row)] if decisions else "Unavailable")
+            except (OSError, ValueError):
+                decision_box.set("Open")
             text = f"{row.kind}: {row.detail}"
             if row.start is None or indexed_video is None:
                 active["generation"] += 1
@@ -333,6 +642,8 @@ class Desktop:
             label = format_time(row.start)
             if abs(actual - row.start) > .001:
                 label += f" (showing last available area: {format_time(actual)})"
+            if timeline["start"] is not None:
+                label += f" / Timeline {timeline_timecode(row.start, timeline['start'], timeline['fps'])}"
             detail.configure(text=f"{label}  ·  {text}")
             frame_label.configure(image="", text="Loading frame…")
             run_decoder(lambda: preview_frame(source_path, actual, duration, indexed_video), show_image, frame=True)
@@ -340,7 +651,10 @@ class Desktop:
         def copy():
             if active["time"] is not None:
                 preview.clipboard_clear()
-                preview.clipboard_append(format_time(active["time"][0]))
+                at = active["time"][0]
+                value = (timeline_timecode(at, timeline["start"], timeline["fps"])
+                         if timeline["start"] is not None else format_time(at))
+                preview.clipboard_append(value)
                 copy_button.configure(text="Copied")
                 preview.after(900, lambda: copy_button.configure(text="Copy time"))
 
@@ -379,25 +693,86 @@ class Desktop:
         copy_button = self.button(actions, "Copy time", copy)
         copy_button.pack(side="left", padx=7)
         copy_button.configure(state="disabled")
+        decision_box = ttk.Combobox(actions, values=list(decision_ids), width=10, state="disabled")
+        decision_box.pack(side="left", padx=6)
+
+        def save_decision(_event=None):
+            selected = results.selection()
+            if not decisions or not selected or selected[0] not in rows:
+                return
+            choice = decision_box.get()
+            try:
+                decisions.set(rows[selected[0]], decision_ids[choice])
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Decision not saved", str(exc), parent=preview)
+                return
+            results.set(selected[0], "decision", choice)
+
+        decision_box.bind("<<ComboboxSelected>>", save_decision)
         results.bind("<<TreeviewSelect>>", select)
         footer = tk.Frame(box, bg=BG)
         footer.pack(fill="x", pady=(10, 0))
         self.button(footer, "Open full HTML report", lambda: webbrowser.open(report_path.as_uri())).pack(side="left")
+
+        def set_timeline():
+            dialog = tk.Toplevel(preview, bg=BG)
+            dialog.title("Timeline start and frame rate")
+            dialog.transient(preview)
+            body = tk.Frame(dialog, bg=BG, padx=18, pady=17)
+            body.pack(fill="both", expand=True)
+            self.label(body, "Non-drop timecode only (HH:MM:SS:FF)", 13, bold=True).pack(anchor="w")
+            self.label(body, "First frame of the export on your editing timeline", 11, color=SUB).pack(anchor="w", pady=(9, 0))
+            start = ttk.Entry(body, width=24)
+            start.insert(0, timeline["start"] or "00:00:00:00")
+            start.pack(anchor="w")
+            self.label(body, "Timeline fps (e.g. 25, 30000/1001)", 11, color=SUB).pack(anchor="w", pady=(9, 0))
+            fps = ttk.Entry(body, width=24)
+            fps.insert(0, timeline["fps"] or "25")
+            fps.pack(anchor="w")
+
+            def apply():
+                offset, rate = start.get().strip(), fps.get().strip()
+                try:
+                    timeline_timecode(0, offset, rate)
+                except ValueError as exc:
+                    messagebox.showerror("Invalid timeline setting", str(exc), parent=dialog)
+                    return
+                timeline.update(start=offset, fps=rate)
+                dialog.destroy()
+                select()
+
+            def clear():
+                timeline.update(start=None, fps=None)
+                dialog.destroy()
+                select()
+
+            buttons = tk.Frame(body, bg=BG)
+            buttons.pack(anchor="w", pady=(12, 0))
+            self.button(buttons, "Use timeline time", apply, primary=True).pack(side="left")
+            self.button(buttons, "Use export time", clear).pack(side="left", padx=7)
+            dialog.grab_set()
+
+        self.button(footer, "Timeline timecode", set_timeline).pack(side="left", padx=8)
 
         def close_review():
             active["closed"] = True
             if active["player"] is not None and active["player"].poll() is None:
                 active["player"].terminate()
             pool.shutdown(wait=False, cancel_futures=True)
+            if close_review in self.review_windows:
+                self.review_windows.remove(close_review)
             preview.destroy()
 
         self.button(footer, "Back", close_review).pack(side="left", padx=9)
         preview.protocol("WM_DELETE_WINDOW", close_review)
+        self.review_windows.append(close_review)
 
     def close(self):
-        if self.process is not None:
+        if self.process is not None or self.batch_busy:
             messagebox.showinfo("Scan in progress", "Wait for the scan to finish before closing.")
             return
+        for close_review in self.review_windows[:]:
+            close_review()
         self.root.destroy()
 
 

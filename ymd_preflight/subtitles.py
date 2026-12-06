@@ -24,6 +24,15 @@ def _milliseconds(parts: tuple[str, ...]) -> int:
     return ((hours * 60 + minutes) * 60 + seconds) * 1000 + milliseconds
 
 
+def _issue_adder(result: dict):
+    def issue(code: str, severity: str, cue: int | None, message: str, ar: str) -> None:
+        result["issues"].append(
+            {"code": code, "severity": severity, "cue": cue, "message": message, "message_ar": ar}
+        )
+
+    return issue
+
+
 def audit_srt(
     path: Path,
     duration_seconds: float | None,
@@ -44,10 +53,7 @@ def audit_srt(
     path = Path(path)
     result = {"file": path.name, "cue_count": 0, "issues": []}
 
-    def issue(code: str, severity: str, cue: int | None, message: str, ar: str) -> None:
-        result["issues"].append(
-            {"code": code, "severity": severity, "cue": cue, "message": message, "message_ar": ar}
-        )
+    issue = _issue_adder(result)
 
     def too_large() -> dict:
         issue(
@@ -87,6 +93,28 @@ def audit_srt(
         )
         return result
 
+    return audit_srt_text(text, path.name, duration_seconds, max_chars_per_line, max_cps, max_lines)
+
+
+def audit_srt_text(
+    text: str,
+    source_label: str,
+    duration_seconds: float | None,
+    max_chars_per_line: int = 42,
+    max_cps: float = 20,
+    max_lines: int = 2,
+) -> dict:
+    """Audit already-decoded SRT, including locally extracted embedded tracks."""
+    result = {"file": source_label, "cue_count": 0, "issues": []}
+    add_issue = _issue_adder(result)
+    position = None
+
+    def issue(code: str, severity: str, cue: int | None, message: str, ar: str) -> None:
+        add_issue(code, severity, cue, message, ar)
+        if cue is not None and position is not None:
+            result["issues"][-1]["cue_position"] = position
+
+    text = text.removeprefix("\ufeff")
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
         issue("srt_empty", "fail", None, "Subtitle file contains no cues.", "ملف الترجمة لا يحتوي على مقاطع.")

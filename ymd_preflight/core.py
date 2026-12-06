@@ -99,6 +99,63 @@ def choose_stream(streams: list[dict], kind: str):
     return next((s for s in matches if s.get("disposition", {}).get("default")), matches[0] if matches else None)
 
 
+TEXT_SUBTITLE_CODECS = frozenset({"ass", "mov_text", "ssa", "subrip", "text", "webvtt"})
+
+
+def _track_info(stream: dict) -> dict:
+    tags = {str(key).lower(): value for key, value in (stream.get("tags") or {}).items()}
+    info = {
+        "index": stream["index"],
+        "codec": stream.get("codec_name") or "unknown",
+        "language": tags.get("language"),
+        "title": tags.get("title"),
+        "default": bool((stream.get("disposition") or {}).get("default")),
+    }
+    if stream.get("codec_type") == "subtitle":
+        info["supported"] = info["codec"] in TEXT_SUBTITLE_CODECS
+    return info
+
+
+def _track_inventory(streams: list[dict]) -> dict:
+    return {
+        key: [_track_info(s) for s in streams if s.get("codec_type") == kind
+              and isinstance(s.get("index"), int)]
+        for key, kind in (("audio", "audio"), ("subtitles", "subtitle"))
+    }
+
+
+def inspect_streams(path: Path, timeout: float = 30) -> dict:
+    """Read available audio and subtitle track properties without decoding."""
+    path = Path(path).expanduser().resolve()
+    if not path.is_file():
+        raise AnalysisError("Input must be an existing local media file.")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise AnalysisError("Timeout must be a positive finite number.")
+    return _track_inventory(probe_media(path, timeout).get("streams", []))
+
+
+def _explicit_track(streams: list[dict], kind: str, index: int) -> dict:
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+        raise AnalysisError(f"Select a non-negative container {kind} stream index.")
+    selected = next((s for s in streams if s.get("index") == index and s.get("codec_type") == kind), None)
+    if selected is None:
+        raise AnalysisError(f"Stream #{index} is not a {kind} track in this file.")
+    return selected
+
+
+def _embedded_srt(path: Path, index: int, timeout: float) -> str:
+    from .subtitles import MAX_FILE_BYTES
+
+    rc, srt, errors = _run([
+        _binary("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+        "-protocol_whitelist", "file,pipe", "-i", str(path), "-map", f"0:{index}",
+        "-vn", "-an", "-dn", "-c:s", "srt", "-f", "srt", "pipe:1",
+    ], timeout, max_output=MAX_FILE_BYTES)
+    if rc or errors.strip():
+        raise AnalysisError(f"Could not completely decode embedded subtitle stream #{index}.")
+    return srt
+
+
 def _positive(value) -> float | None:
     number = finite_float(value)
     return number if number is not None and number > 0 else None
@@ -231,7 +288,10 @@ def scan_media(path: Path, video: dict | None, audio: dict | None, profile: Prof
 
 
 def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None = None,
-            metadata_only: bool = False, timeout: float = 300) -> dict:
+            metadata_only: bool = False, timeout: float = 300, *,
+            audio_stream: int | None = None, subtitle_stream: int | None = None) -> dict:
+    if subtitles is not None and subtitle_stream is not None:
+        raise AnalysisError("Choose an external SRT or an embedded subtitle stream, not both.")
     profile = validate_profile(profile or Profile())
     if not math.isfinite(timeout) or timeout <= 0:
         raise AnalysisError("Timeout must be a positive finite number.")
@@ -245,7 +305,19 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
     probe = probe_media(path, min(timeout, 30))
     streams = probe.get("streams", [])
     video = summarize_video(choose_stream(streams, "video"))
-    audio = summarize_audio(choose_stream(streams, "audio"))
+    chosen_audio = (_explicit_track(streams, "audio", audio_stream)
+                    if audio_stream is not None else choose_stream(streams, "audio"))
+    audio = summarize_audio(chosen_audio)
+    if audio is not None:
+        track = _track_info(chosen_audio)
+        audio.update(language=track["language"], title=track["title"])
+    chosen_subtitle = _explicit_track(streams, "subtitle", subtitle_stream) if subtitle_stream is not None else None
+    if chosen_subtitle is not None and not _track_info(chosen_subtitle)["supported"]:
+        raise AnalysisError(
+            f"Embedded subtitle stream #{subtitle_stream} uses unsupported codec "
+            f"{chosen_subtitle.get('codec_name') or 'unknown'}. Only supported text tracks can be audited; "
+            "bitmap captions need OCR and are not scanned."
+        )
     media_format = probe.get("format") or {}
     format_start = finite_float(media_format.get("start_time"), 0.0)
     video_end, audio_end = _stream_end(video, format_start), _stream_end(audio, format_start)
@@ -334,14 +406,23 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
             add("scan_complete", "fail", "Full scan", str(exc), ar="الفحص الكامل لم يكتمل. راجع رسالة المحرك في قسم ملاحظات التحليل.")
 
     subtitle_result = None
-    if subtitles is not None:
-        from .subtitles import audit_srt
-        subtitle_result = audit_srt(Path(subtitles), (video_end or duration) if video else None,
-                                    max_chars_per_line=profile.max_subtitle_chars_per_line,
-                                    max_cps=profile.max_subtitle_cps, max_lines=profile.max_subtitle_lines)
+    if subtitles is not None or chosen_subtitle is not None:
+        from .subtitles import audit_srt, audit_srt_text
+
+        limits = {"duration_seconds": (video_end or duration) if video else None,
+                  "max_chars_per_line": profile.max_subtitle_chars_per_line,
+                  "max_cps": profile.max_subtitle_cps, "max_lines": profile.max_subtitle_lines}
+        if chosen_subtitle is not None:
+            decoded_srt = _embedded_srt(path, subtitle_stream, timeout)
+            subtitle_result = audit_srt_text(decoded_srt, f"Embedded stream #{subtitle_stream}", **limits)
+            track = _track_info(chosen_subtitle)
+            subtitle_result.update(source="embedded", stream_index=track["index"], codec=track["codec"],
+                                   language=track["language"], title=track["title"])
+        else:
+            subtitle_result = audit_srt(Path(subtitles), **limits)
         issues = subtitle_result.get("issues", [])
         severity = "fail" if any(i.get("severity") == "fail" for i in issues) else "warn" if issues else "pass"
-        add("subtitles", severity, "SRT captions", f"{subtitle_result.get('cue_count', 0)} cues; {len(issues)} issue(s).", len(issues), ar=f"عدد المقاطع النصية: {subtitle_result.get('cue_count', 0)}؛ الملاحظات: {len(issues)}.")
+        add("subtitles", severity, "Embedded text captions" if chosen_subtitle is not None else "SRT captions", f"{subtitle_result.get('cue_count', 0)} cues; {len(issues)} issue(s).", len(issues), ar=f"عدد المقاطع النصية: {subtitle_result.get('cue_count', 0)}؛ الملاحظات: {len(issues)}.")
     after = path.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
         add("source_changed", "fail", "Source changed", "The source changed during analysis; rerun against a stable file.", ar="الملف اتغيّر أثناء الفحص؛ أعد الفحص بعد اكتمال حفظه.")
@@ -351,12 +432,12 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
         "schema_version": "1.0", "tool": {"name": "YMD Video Preflight", "version": __version__},
         "generated_at": datetime.now(timezone.utc).isoformat(), "profile": profile.to_dict(),
         "source": {"name": path.name, "size_bytes": before.st_size, "duration_seconds": duration, "sha256": fingerprint},
-        "video": video, "audio": audio, "checks": checks, "events": events, "subtitles": subtitle_result,
+        "video": video, "audio": audio, "tracks": _track_inventory(streams), "checks": checks, "events": events, "subtitles": subtitle_result,
         "analysis": {"full_scan": complete_scan, "heuristic": True, "engine_versions": versions,
                      "warnings": warnings,
                      "limitations": ["House profiles are editable preferences, not official platform requirements.",
                                      "Black, silence and freeze detections are review cues; intentional stills, fades and pauses can trigger them.",
-                                     "Only the selected primary video/audio streams are scanned. Captions are checked from an optional external SRT.",
+                                     "Only the selected video/audio streams are scanned. Captions are checked from an optional external SRT or a selected supported embedded text track; bitmap and burned-in captions are not scanned.",
                                      "Timeline events use the selected stream end when known; otherwise they use the container duration. SRT boundaries use the selected picture end when known.",
                                      "No aesthetic, factual, legal, lip-sync, speech-recognition or caption-meaning verification is performed.",
                                      "A pass means configured checks completed without a flag; a person must review the delivery."]},

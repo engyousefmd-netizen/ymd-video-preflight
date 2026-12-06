@@ -20,7 +20,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--output", type=Path, required=True, help="Directory for report.html, report.json and report.md.")
     p.add_argument("--profile", choices=sorted(BUILTINS), default="general")
     p.add_argument("--profile-json", type=Path, help="JSON house-profile overrides.")
-    p.add_argument("--srt", type=Path, help="Optional UTF-8 SRT captions.")
+    p.add_argument("--audio-stream", type=int, metavar="INDEX",
+                   help="Audio stream container index reported by ffprobe; defaults to the primary audio.")
+    captions = p.add_mutually_exclusive_group()
+    captions.add_argument("--srt", type=Path, help="Optional UTF-8 SRT captions.")
+    captions.add_argument("--subtitle-stream", type=int, metavar="INDEX",
+                          help="Supported embedded text subtitle stream container index (see ffprobe).")
     p.add_argument("--language", choices=["ar", "en"], default="ar")
     p.add_argument("--metadata-only", action="store_true", help="Skip full decode, event and loudness checks; report stays incomplete.")
     p.add_argument("--timeout", type=float, default=300, help="Full-scan timeout in seconds (default: 300).")
@@ -94,7 +99,9 @@ def main(argv: list[str] | None = None) -> int:
         profile = load_profile(args.profile, args.profile_json)
         protected = tuple(p for p in [args.input, args.srt, args.profile_json] if p is not None)
         _report_targets(args.output, args.overwrite, protected)
-        report = analyze(args.input, profile, args.srt, args.metadata_only, args.timeout)
+        selection = {key: getattr(args, key) for key in ("audio_stream", "subtitle_stream")
+                     if getattr(args, key) is not None}
+        report = analyze(args.input, profile, args.srt, args.metadata_only, args.timeout, **selection)
         write_reports(report, args.output, args.language, args.overwrite, protected)
         print(f"{report['summary']['status'].upper()}: {args.output.resolve() / 'report.html'}")
         print(json.dumps(report["summary"]["counts"], ensure_ascii=False))

@@ -15,6 +15,7 @@ class Finding:
     start: float | None = None
     end: float | None = None
     cue: int | None = None
+    identity: str | None = None
 
 
 def findings(report: dict) -> list[Finding]:
@@ -31,15 +32,41 @@ def findings(report: dict) -> list[Finding]:
                 groups[-1][2].append(kind)
         else:
             groups.append((start, end, [kind]))
+    audio_track = (report.get("audio") or {}).get("stream_index")
     rows = [
-        Finding(" + ".join(kinds), "Review this interval; the edit may be intentional.", start, end)
+        Finding(" + ".join(kinds), "Review this interval; the edit may be intentional.", start, end,
+                identity=f"event-audio-{audio_track}" if "Silence" in kinds else "event-picture")
         for start, end, kinds in groups
     ]
-    subtitles = (report.get("subtitles") or {}).get("issues", [])
-    rows.extend(Finding("Captions", v["message"], v.get("start_seconds"), v.get("end_seconds"), v.get("cue"))
-                for v in subtitles)
+    subtitles = report.get("subtitles") or {}
+    source = (subtitles.get("stream_index"), subtitles.get("file"))
+    caption_groups = {}
+    for index, issue in enumerate(subtitles.get("issues", [])):
+        cue = issue.get("cue")
+        start, end = issue.get("start_seconds"), issue.get("end_seconds")
+        position = issue.get("cue_position")
+        if position is not None:
+            key = ("block", position)
+        elif cue is not None:
+            # Old reports did not store a block ordinal. Do not collapse reuse
+            # of the same cue number at different times.
+            key = ("cue-time", cue, start, end)
+        else:
+            key = ("file-issue", index)
+        group = caption_groups.setdefault(key, {
+            "cue": cue, "start": start, "end": end, "details": [],
+        })
+        if group["start"] is None and start is not None:
+            group["start"], group["end"] = start, end
+        if issue["message"] not in group["details"]:
+            group["details"].append(issue["message"])
+    rows.extend(Finding("Captions", "\n".join(group["details"]), group["start"], group["end"], group["cue"],
+                        identity=f"caption:{source!r}:{key!r}")
+                for key, group in caption_groups.items())
     groups_shown = {"black_events", "silence_events", "freeze_events", "subtitles"}
-    rows.extend(Finding(check["title"], check["message"]) for check in report["checks"]
+    rows.extend(Finding(check["title"], check["message"],
+                        identity=f"check:{check['id']}:{audio_track if check['id'] in ('loudness', 'true_peak', 'av_duration', 'audio_present') else ''}")
+                for check in report["checks"]
                 if check["status"] in ("fail", "warn") and check["id"] not in groups_shown)
     return sorted(rows, key=lambda row: (row.start is None, row.start or 0.0))
 
