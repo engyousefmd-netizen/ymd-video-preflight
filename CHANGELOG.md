@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recover from missing FFmpeg in the portable app without restarting or changing system settings.
+
 ## 0.2.3 — 2026-12-06
 
 - Save a self-contained HTML report copy from desktop review without relying on the temporary scan directory or overwriting a file.

@@ -219,3 +219,70 @@ class DesktopLayoutTests(unittest.TestCase):
                     time.sleep(.025)
                 self.assertEqual(command.call_args.kwargs["timeout_seconds"], 900)
             self.assertTrue(app.report_data["analysis"]["full_scan"])
+
+
+    def test_first_run_recovers_from_missing_engines_and_runs_sample(self):
+        import tkinter as tk
+        from tkinter import ttk
+
+        from scripts import portable_entry
+        from scripts.desktop import Desktop
+
+        original = {name: shutil.which(name) for name in ("ffmpeg", "ffprobe")}
+        self.assertTrue(all(original.values()))
+        make_root = tk.Tk
+        with tempfile.TemporaryDirectory() as storage:
+            parent = Path(storage)
+            empty = parent / "empty"
+            empty.mkdir()
+            bin_dir = parent / "chosen build" / "bin"
+            bin_dir.mkdir(parents=True)
+            for name, target in original.items():
+                (bin_dir / name).symlink_to(target)
+            errors = []
+            observed = []
+
+            def wizard_root():
+                root = make_root()
+
+                def walk(parent):
+                    for child in parent.winfo_children():
+                        yield child
+                        yield from walk(child)
+
+                def run():
+                    try:
+                        choose = next(w for w in walk(root) if isinstance(w, ttk.Button)
+                                      and w.cget("text") == "Choose FFmpeg folder…")
+                        label = next(w for w in walk(root) if isinstance(w, ttk.Label) and w.cget("textvariable"))
+                        observed.append(label.cget("text"))
+                        choose.invoke()
+                        observed.append(label.cget("text"))
+                        choose.invoke()
+                    except Exception as exc:
+                        errors.append(exc)
+                        root.destroy()
+
+                root.after(40, run)
+                root.after(5000, lambda: root.winfo_exists() and root.destroy())
+                return root
+
+            with patch.dict(os.environ, {"PATH": str(empty), "XDG_DATA_HOME": storage, "LOCALAPPDATA": storage}):
+                self.assertEqual(portable_entry._missing_engines(), ["ffmpeg", "ffprobe"])
+                with patch("tkinter.Tk", side_effect=wizard_root), patch(
+                    "tkinter.filedialog.askdirectory", side_effect=[str(empty), str(bin_dir.parent)]
+                ):
+                    self.assertTrue(portable_entry._first_run_setup(["ffmpeg", "ffprobe"]))
+                self.assertFalse(errors, errors)
+                self.assertIn("Missing: ffmpeg, ffprobe", observed[0])
+                self.assertIn("needs both FFmpeg and FFprobe", observed[1])
+                self.assertEqual(portable_entry._missing_engines(), [])
+                root = make_root()
+                self.addCleanup(root.destroy)
+                app = Desktop(root)
+                app.try_sample()
+                deadline = time.monotonic() + 15
+                while app.process is not None and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(.025)
+                self.assertTrue(app.report_data["analysis"]["full_scan"])

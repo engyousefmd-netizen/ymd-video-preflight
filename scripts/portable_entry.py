@@ -10,10 +10,29 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 import time
+import webbrowser
 
 from ymd_preflight import __version__
 from ymd_preflight.cli import main as cli_main
-from desktop import Desktop, main as desktop_main
+if __package__:
+    from .desktop import Desktop, main as desktop_main
+else:
+    from desktop import Desktop, main as desktop_main
+
+
+FFMPEG_DOWNLOAD_PAGE = "https://ffmpeg.org/download.html"
+ENGINE_TOOLS = ("ffmpeg", "ffprobe")
+
+
+def _missing_engines() -> list[str]:
+    return [tool for tool in ENGINE_TOOLS if not shutil.which(tool)]
+
+
+def _prepend_paths(paths: list[str]) -> None:
+    if not paths:
+        return
+    current = os.environ.get("PATH", "").split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys([*paths, *filter(None, current)]))
 
 
 def _configure_ffmpeg_path() -> list[str]:
@@ -21,8 +40,80 @@ def _configure_ffmpeg_path() -> list[str]:
         folder = Path(sys.executable).resolve().parent
         candidates = (folder / "ffmpeg" / "bin", folder / "ffmpeg", folder)
         paths = [str(directory) for directory in candidates if directory.is_dir()]
-        os.environ["PATH"] = os.pathsep.join([*paths, os.environ.get("PATH", "")])
-    return [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
+        _prepend_paths(paths)
+    return _missing_engines()
+
+
+def _choose_engine_path(folder: Path) -> bool:
+    """Use a pair selected by the editor, only in this process."""
+    try:
+        folder = folder.expanduser().resolve()
+    except (OSError, RuntimeError):
+        return False
+    if os.pathsep in str(folder):
+        return False
+    suffix = ".exe" if os.name == "nt" else ""
+    for directory in (folder, folder / "bin"):
+        executables = [directory / (tool + suffix) for tool in ENGINE_TOOLS]
+        if all(path.is_file() and os.access(path, os.X_OK) for path in executables):
+            _prepend_paths([str(directory)])
+            return True
+    return False
+
+
+def _first_run_setup(missing: list[str]) -> bool:
+    """Explain missing engines and let the editor recover without restarting."""
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    root = tk.Tk()
+    root.title("YMD Video Preflight · First-run setup")
+    root.minsize(550, 310)
+    shell = ttk.Frame(root, padding=20)
+    shell.pack(fill="both", expand=True)
+    ttk.Label(shell, text="Connect FFmpeg to scan videos", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+    message = tk.StringVar(root, "Missing: " + ", ".join(missing))
+    ttk.Label(shell, textvariable=message, wraplength=500).pack(anchor="w", pady=(12, 3))
+    ttk.Label(shell, text=("If you already have FFmpeg, select its extracted folder or bin folder. "
+                           "Both FFmpeg and FFprobe must be there. The selection lasts for this session "
+                           "and does not change your system PATH."),
+              wraplength=500).pack(anchor="w", pady=(4, 6))
+    ttk.Label(shell, text=("For future launches, put a trusted build in an ffmpeg folder beside the EXE, "
+                           "or use a build already on PATH. This app does not download or install anything."),
+              wraplength=500).pack(anchor="w", pady=(0, 11))
+    actions = ttk.Frame(shell)
+    actions.pack(fill="x")
+    ready = False
+
+    def recheck():
+        nonlocal ready
+        current = _configure_ffmpeg_path()
+        if current:
+            message.set("Still missing: " + ", ".join(current))
+            return
+        ready = True
+        root.destroy()
+
+    def select_folder():
+        selected = filedialog.askdirectory(parent=root, title="Choose an official FFmpeg or bin folder",
+                                           mustexist=True)
+        if not selected:
+            return
+        if not _choose_engine_path(Path(selected)):
+            message.set("That folder needs both FFmpeg and FFprobe. Try the extracted build’s bin folder.")
+            return
+        recheck()
+
+    def download_page():
+        if not webbrowser.open(FFMPEG_DOWNLOAD_PAGE):
+            message.set("Open the FFmpeg project page: " + FFMPEG_DOWNLOAD_PAGE)
+
+    ttk.Button(actions, text="Choose FFmpeg folder…", command=select_folder).pack(side="left")
+    ttk.Button(actions, text="Check again", command=recheck).pack(side="left", padx=7)
+    ttk.Button(actions, text="FFmpeg downloads", command=download_page).pack(side="left")
+    ttk.Button(shell, text="Close", command=root.destroy).pack(anchor="w", pady=(12, 0))
+    root.mainloop()
+    return ready
 
 
 def _compact_review_smoke(root, app) -> bool:
@@ -133,22 +224,7 @@ def main() -> int:
         return _smoke(args[1:])
     if args[:1] == ["--cli"]:
         return cli_main(args[1:])
-    if missing:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(
-            "YMD Video Preflight: FFmpeg required",
-            "Missing: " + ", ".join(missing) + "\n\n"
-            "Download a Windows FFmpeg build from ffmpeg.org/download.html.\n"
-            "Extract its bin directory into an ffmpeg folder next to "
-            "YMDVideoPreflight.exe (ffmpeg\\bin\\ffmpeg.exe), then reopen the app.\n"
-            "An FFmpeg installation already on PATH works too.",
-            parent=root,
-        )
-        root.destroy()
+    if missing and not _first_run_setup(missing):
         return 2
     desktop_main()
     return 0
