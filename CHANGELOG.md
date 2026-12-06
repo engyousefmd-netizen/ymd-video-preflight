@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-06
+
+Review-focused desktop preview. See [the release notes](docs/RELEASE_NOTES_0.2.1.md).
 
 - Add a clickable bar of timed findings to desktop review, with a repeated click cycling overlapping marks. Untimed or out-of-picture findings remain in the list.
 
@@ -11,6 +13,11 @@
 - Expand selected batch error details and retry only a failed export without replacing an existing report.
 - Add real editorial acceptance fixtures and an evidence-based evaluation of 18 product ideas.
 
+## 0.2.0 — 2026-12-06
+
+[First Windows x64 portable preview](docs/RELEASE_NOTES_0.2.0.md).
+
+- Add track selection, persisted review decisions, non-drop timeline offsets, same-cut report comparisons, and an isolated multi-export queue.
 - Jump from a desktop finding to its decoded local frame; copy export-relative time or play a short context clip.
 - Combine coincident media warnings in the desktop preview and add parsed SRT ranges to timed subtitle findings.
 

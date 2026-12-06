@@ -74,37 +74,37 @@ jobs:
       - name: Upload verified portable build
         uses: actions/upload-artifact@v4
         with:
-          name: ymd-preflight-v0.2.0-windows-x64
+          name: ymd-preflight-v0.2.1-windows-x64
           path: |
-            dist/YMD-Video-Preflight-v0.2.0-Windows-x64-Portable.zip
-            dist/YMD-Video-Preflight-v0.2.0-Windows-x64-Portable.zip.sha256
+            dist/YMD-Video-Preflight-v0.2.1-Windows-x64-Portable.zip
+            dist/YMD-Video-Preflight-v0.2.1-Windows-x64-Portable.zip.sha256
           if-no-files-found: error
 
   release:
-    name: Publish v0.2.0 prerelease after tests and Windows smoke check
+    name: Publish v0.2.1 prerelease after tests and Windows smoke check
     needs: [unit, windows-portable]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     concurrency:
-      group: publish-ymd-preflight-v0.2.0
+      group: publish-ymd-preflight-v0.2.1
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: ymd-preflight-v0.2.0-windows-x64
+          name: ymd-preflight-v0.2.1-windows-x64
           path: release-dist
       - name: Verify checksum and publish once
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.2.0
-          zip=YMD-Video-Preflight-v0.2.0-Windows-x64-Portable.zip
+          tag=v0.2.1
+          zip=YMD-Video-Preflight-v0.2.1-Windows-x64-Portable.zip
           (cd release-dist && sha256sum -c "$zip.sha256")
           if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
             gh release create "$tag" "release-dist/$zip" "release-dist/$zip.sha256" --target "$GITHUB_SHA" \
-              --title "YMD Video Preflight v0.2.0 (beta)" --notes-file docs/RELEASE_NOTES_0.2.0.md --prerelease --latest=false
+              --title "YMD Video Preflight v0.2.1 (beta)" --notes-file docs/RELEASE_NOTES_0.2.1.md --prerelease --latest=false
           fi
           gh release view "$tag" --json isDraft,isPrerelease,assets \
             | jq -e --arg zip "$zip" '.isDraft == false and .isPrerelease == true and ([.assets[].name] | index($zip) != null and index($zip + ".sha256") != null)'

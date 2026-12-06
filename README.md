@@ -21,7 +21,7 @@ This is an early alpha intended for local testing before delivery. The supplied 
 
 Detections are review cues. A still frame, fade or pause can be intentional. The tool does not judge editing quality, transcribe speech, verify caption meaning, measure lip-sync, or certify a file for a social platform.
 
-**Windows x64:** [Download the v0.2.0 portable build](https://github.com/engyousefmd-netizen/ymd-video-preflight/releases/tag/v0.2.0) · [Setup and checksum instructions](docs/PORTABLE.md). No Python installation is needed; FFmpeg is supplied separately.
+**Windows x64:** [Download the v0.2.1 portable build](https://github.com/engyousefmd-netizen/ymd-video-preflight/releases/tag/v0.2.1) · [Setup and checksum instructions](docs/PORTABLE.md). No Python installation is needed; FFmpeg is supplied separately.
 
 ## Requirements
 
