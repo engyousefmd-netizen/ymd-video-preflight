@@ -75,6 +75,7 @@ class DesktopLayoutTests(unittest.TestCase):
 
             assert_fit(controls)
             rows = next(w for w in walk(win) if isinstance(w, ttk.Treeview))
+            self.assertLessEqual(sum(rows.column(k, "width") for k in rows["columns"]), rows.winfo_width())
             first = next(r for r in rows.get_children() if "cue 2" in rows.set(r, "location"))
             dark = next(r for r in rows.get_children() if "Black" in rows.set(r, "kind"))
             rows.selection_set(dark)
@@ -96,6 +97,10 @@ class DesktopLayoutTests(unittest.TestCase):
             rows.event_generate("<KeyPress-Return>")
             until(lambda: any(wording(w) == "Pause" for w in walk(win)))
             assert_fit(controls + ("Pause", "Back to frame"))
+            position = next(w for w in walk(win) if wording(w).startswith("Visual preview (silent)"))
+            self.assertGreaterEqual(position.winfo_width(), position.winfo_reqwidth())
+            self.assertGreaterEqual(position.winfo_rooty(),
+                                    button("Back to frame").winfo_rooty() + button("Back to frame").winfo_height())
             win.geometry("1160x710+0+0")
             root.update()
             assert_fit(controls + ("Pause", "Back to frame"))
