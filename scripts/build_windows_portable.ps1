@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
 $root = (Get-Location).Path
-$expectedVersion = "0.2.2"
+$expectedVersion = "0.2.3"
 $version = (& python -c "import ymd_preflight; print(ymd_preflight.__version__)").Trim()
 if ($LASTEXITCODE -or $version -ne $expectedVersion) { throw "Expected application version $expectedVersion." }
 $bits = (& python -c "import struct; print(8*struct.calcsize('P'))").Trim()
@@ -30,7 +30,7 @@ $bundle = Join-Path $root "dist/YMDVideoPreflight"
 $exe = Join-Path $bundle "YMDVideoPreflight.exe"
 Copy-Item LICENSE (Join-Path $bundle "LICENSE-YMD.txt")
 Copy-Item docs/PORTABLE.md (Join-Path $bundle "START-HERE.md")
-Copy-Item docs/RELEASE_NOTES_0.2.2.md (Join-Path $bundle "RELEASE-NOTES.md")
+Copy-Item docs/RELEASE_NOTES_0.2.3.md (Join-Path $bundle "RELEASE-NOTES.md")
 python scripts/portable_notices.py $bundle
 if ($LASTEXITCODE) { throw "Could not stage third-party license notices." }
 if (Get-ChildItem -Recurse $bundle -Include ffmpeg.exe,ffprobe.exe,ffplay.exe) {
