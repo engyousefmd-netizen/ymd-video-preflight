@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 — 2026-12-06
 
 - Review findings with arrow keys, Enter for the silent preview and Esc for the still frame.
 

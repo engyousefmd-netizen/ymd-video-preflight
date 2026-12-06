@@ -24,6 +24,46 @@ def _configure_ffmpeg_path() -> list[str]:
     return [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
 
 
+def _compact_review_smoke(root, app) -> bool:
+    from tkinter import ttk
+
+    def walk(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from walk(child)
+
+    app.review()
+    root.update()
+    review = next((w for w in root.winfo_children()
+                   if getattr(w, "title", lambda: "")() == "YMD Video Preflight results"), None)
+    if review is None:
+        return False
+    try:
+        review.geometry("830x590+0+0")
+        root.update()
+        table = next((w for w in walk(review) if isinstance(w, ttk.Treeview)), None)
+        if table is None:
+            return False
+        cue = next((key for key in table.get_children() if "cue 2" in table.set(key, "location")), None)
+        if cue is None:
+            return False
+        table.selection_set(cue)
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            root.update()
+            decoded = any("Decoded frame:" in str(w.cget("text")) for w in walk(review)
+                          if w.winfo_class() == "Label")
+            footer = next((w for w in walk(review)
+                           if isinstance(w, ttk.Button) and w.cget("text") == "Open full HTML report"), None)
+            if decoded and footer is not None:
+                return footer.winfo_height() >= 21 and footer.winfo_ismapped()
+            time.sleep(.03)
+        return False
+    finally:
+        for close in list(app.review_windows):
+            close()
+
+
 def _smoke(args: list[str]) -> int:
     """Build the real main window and record evidence for CI without a watcher."""
     import tkinter as tk
@@ -38,6 +78,7 @@ def _smoke(args: list[str]) -> int:
         app = Desktop(root)
         root.update_idletasks()
         sample_result = None
+        review_result = None
         if options.sample_ui:
             app.try_sample()
             deadline = time.monotonic() + 45
@@ -51,6 +92,8 @@ def _smoke(args: list[str]) -> int:
             if app.process is not None:
                 app.process.kill()
                 app.process.wait(timeout=4)
+            if sample_result:
+                review_result = _compact_review_smoke(root, app)
         evidence = {
             "version": __version__,
             "frozen": bool(getattr(sys, "frozen", False)),
@@ -59,9 +102,10 @@ def _smoke(args: list[str]) -> int:
             "ffmpeg": bool(shutil.which("ffmpeg")),
             "ffprobe": bool(shutil.which("ffprobe")),
             "sample_ui_scan": sample_result,
+            "sample_ui_compact_review": review_result,
         }
         options.output.write_text(json.dumps(evidence), encoding="utf-8")
-        if options.sample_ui and not sample_result:
+        if options.sample_ui and not (sample_result and review_result):
             return 2
     finally:
         root.destroy()
