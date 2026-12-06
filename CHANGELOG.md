@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Put video selection and start first, move optional settings into Advanced options and add one-click sample scanning. The Windows portable smoke check verifies that packaged UI entry point, not just a separate CLI run.
+
 - Add silent in-window visual context with play/pause and scrubbing; retain the separate audio-capable playback path.
 - Show decoded frame time separately from finding time when available, default to open findings, and identify tracks and caption scope not checked.
 - Expand selected batch error details and retry only a failed export without replacing an existing report.
