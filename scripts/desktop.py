@@ -661,7 +661,7 @@ class Desktop:
         actions.pack(fill="x", padx=10, pady=(2, 9))
         active = {"time": None, "generation": 0, "pending": None, "player": None, "closed": False,
                   "selection_generation": 0, "frame_result": None, "inline": None, "tick": None,
-                  "playing": False, "inline_busy": False, "inline_epoch": 0.0, "inline_index": -1}
+                  "playing": False, "inline_busy": False, "audio_busy": False, "inline_epoch": 0.0, "inline_index": -1}
         transport = tk.Frame(panel, bg=PANEL)
         transport.pack(fill="x", padx=10, pady=(0, 6))
         transport.pack_forget()
@@ -704,6 +704,7 @@ class Desktop:
                     if frame:
                         frame_label.configure(image="", text="Frame unavailable")
                     active["inline_busy"] = False
+                    active["audio_busy"] = False
                     inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
                     context_button.configure(state="normal" if active["time"] else "disabled")
             preview.after(80, poll)
@@ -736,7 +737,8 @@ class Desktop:
         def show_frame_result(frame):
             active["frame_result"] = frame
             show_image(frame.image)
-            inline_button.configure(state="normal")
+            if not active["audio_busy"]:
+                inline_button.configure(state="normal")
             prior = detail.cget("text")
             actual = (format_time(frame.actual_seconds)
                       if frame.actual_seconds is not None else "not verified")
@@ -753,6 +755,7 @@ class Desktop:
             hide_transport()
             active["time"] = None
             active["frame_result"] = None
+            active["audio_busy"] = False
             copy_button.configure(state="disabled")
             context_button.configure(state="disabled")
             inline_button.configure(state="disabled")
@@ -841,13 +844,15 @@ class Desktop:
             active["inline"] = clip
             active["inline_busy"] = False
             inline_button.configure(state="normal")
+            context_button.configure(state="normal")
             seek.configure(to=len(clip.frames) - 1)
             transport.pack(fill="x", padx=10, pady=(0, 6), before=actions)
             draw_inline(0)
             toggle_play()
 
         def inline():
-            if active["time"] is None or active["frame_result"] is None or active["inline_busy"]:
+            if (active["time"] is None or active["frame_result"] is None or
+                    active["inline_busy"] or active["audio_busy"]):
                 return
             if active["inline"] is not None:
                 toggle_play()
@@ -857,6 +862,7 @@ class Desktop:
             actual = active["time"][1]
             active["inline_busy"] = True
             inline_button.configure(state="disabled")
+            context_button.configure(state="disabled")
             frame_label.configure(image="", text="Preparing silent preview…")
             run_decoder(lambda: decode_inline_context(source_path, actual, duration, indexed_video),
                         inline_loaded, frame=True)
@@ -881,6 +887,8 @@ class Desktop:
                 preview.after(900, lambda: copy_button.configure(text="Copy time"))
 
         def play_clip(path):
+            active["audio_busy"] = False
+            inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
             context_button.configure(state="normal")
             exe = shutil.which("ffplay")
             if exe:
@@ -896,15 +904,19 @@ class Desktop:
                 detail.configure(text=f"Open the local preview file: {path}")
 
         def play():
-            if active["time"] is None:
+            if active["time"] is None or active["inline_busy"] or active["audio_busy"]:
                 return
             actual = active["time"][1]
             stop_inline()
+            active["audio_busy"] = True
+            inline_button.configure(state="disabled")
             context_button.configure(state="disabled")
             try:
                 folder = Path(tempfile.mkdtemp(prefix="context-", dir=report_path.parent))
             except OSError as exc:
                 detail.configure(text=f"Could not create a local context preview: {exc}")
+                active["audio_busy"] = False
+                inline_button.configure(state="normal" if active["frame_result"] is not None else "disabled")
                 context_button.configure(state="normal")
                 return
             run_decoder(lambda: context_clip(source_path, folder / "review.mp4", actual, duration,
