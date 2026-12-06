@@ -39,6 +39,8 @@ Get FFmpeg from [the official download page](https://ffmpeg.org/download.html). 
 
 With Python's **Tkinter** installed, run `python3 scripts/desktop.py` on macOS/Linux or `py scripts/desktop.py` on Windows. Select a local video, optionally select an SRT, choose a delivery profile and language, and click **Run checks → View results**. The launcher runs the same scanner and opens its offline HTML report; it doesn't upload or rewrite media. Python, FFmpeg and ffprobe are still required. Some Linux distributions package Tkinter separately as `python3-tk`.
 
+In **View results**, click a timed finding to see the matching frame from the local export. **Play context ±3s** creates a short local MP4 review clip, using the selected video and audio streams; it uses ffplay if present and otherwise opens the clip in the browser. The frame is rendered with FFmpeg, and the optional clip needs an FFmpeg build with libx264 and AAC support. **Copy time** copies the export-relative timestamp. Findings with matching boundaries are grouped in the desktop preview; all individual detections remain in the full report. Compare with your editing timeline manually if it uses an offset or drop-frame timecode.
+
 ### Command line
 
 From the extracted project directory, no package installation is necessary:

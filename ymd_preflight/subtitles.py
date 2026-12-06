@@ -95,6 +95,7 @@ def audit_srt(
     blocks = [block for block in _BLOCK_BREAK.split(text.strip("\n")) if block.strip()]
     result["cue_count"] = len(blocks)
     intervals: list[tuple[int, int, int, int]] = []
+    cue_times: dict[int, tuple[float, float]] = {}
     previous_start: int | None = None
     previous_cue: int | None = None
 
@@ -142,6 +143,7 @@ def audit_srt(
         start_ms = _milliseconds(timing.groups()[:4])
         end_ms = _milliseconds(timing.groups()[4:])
         valid_interval = end_ms > start_ms
+        first_timed_issue = len(result["issues"])
         if not valid_interval:
             issue(
                 "srt_invalid_interval", "fail", cue,
@@ -155,6 +157,7 @@ def audit_srt(
                 )
             previous_start, previous_cue = start_ms, cue
             intervals.append((start_ms, end_ms, cue, position))
+            cue_times[position] = (start_ms / 1000, end_ms / 1000)
 
         if duration_seconds is not None and end_ms / 1000 > duration_seconds + 1e-6:
             issue(
@@ -192,6 +195,10 @@ def audit_srt(
                     f"the configured limit is {max_cps:g}.", f"سرعة القراءة حوالي {cps:.1f} حرف/ث؛ الحد المضبوط {max_cps:g}.",
                 )
 
+        if valid_interval:
+            for entry in result["issues"][first_timed_issue:]:
+                entry.update(start_seconds=start_ms / 1000, end_seconds=end_ms / 1000)
+
     # Sort chronologically to avoid treating merely out-of-order, disjoint cues
     # as overlaps. Tracking the latest end also catches nested intervals.
     active_end = -1
@@ -199,6 +206,8 @@ def audit_srt(
     for start_ms, end_ms, cue, position in sorted(intervals, key=lambda item: (item[0], item[3])):
         if start_ms < active_end:
             issue("srt_overlap", "warn", cue, f"Cue overlaps cue {active_cue}.", f"المقطع بيتداخل مع المقطع رقم {active_cue}.")
+            lo, hi = cue_times[position]
+            result["issues"][-1].update(start_seconds=lo, end_seconds=hi)
         if end_ms > active_end:
             active_end, active_cue = end_ms, cue
 

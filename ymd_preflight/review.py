@@ -1,0 +1,109 @@
+"""Local, read-only review helpers for matching evidence to an export."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from pathlib import Path
+import shutil
+import subprocess
+
+
+@dataclass(frozen=True)
+class Finding:
+    kind: str
+    detail: str
+    start: float | None = None
+    end: float | None = None
+    cue: int | None = None
+
+
+def findings(report: dict) -> list[Finding]:
+    # Coalesce nearly identical boundaries, not merely overlapping intervals.
+    # Individual event arrays stay untouched in the full report.
+    exact = [
+        (float(span["start"]), float(span["end"]), kind.title())
+        for kind, spans in report["events"].items() for span in spans
+    ]
+    groups: list[tuple[float, float, list[str]]] = []
+    for start, end, kind in sorted(exact):
+        if groups and abs(start - groups[-1][0]) <= .05 and abs(end - groups[-1][1]) <= .05:
+            if kind not in groups[-1][2]:
+                groups[-1][2].append(kind)
+        else:
+            groups.append((start, end, [kind]))
+    rows = [
+        Finding(" + ".join(kinds), "Review this interval; the edit may be intentional.", start, end)
+        for start, end, kinds in groups
+    ]
+    subtitles = (report.get("subtitles") or {}).get("issues", [])
+    rows.extend(Finding("Captions", v["message"], v.get("start_seconds"), v.get("end_seconds"), v.get("cue"))
+                for v in subtitles)
+    groups_shown = {"black_events", "silence_events", "freeze_events", "subtitles"}
+    rows.extend(Finding(check["title"], check["message"]) for check in report["checks"]
+                if check["status"] in ("fail", "warn") and check["id"] not in groups_shown)
+    return sorted(rows, key=lambda row: (row.start is None, row.start or 0.0))
+
+
+def clamp_time(seconds: float, duration: float | None) -> float:
+    if not math.isfinite(seconds) or seconds < 0:
+        raise ValueError("Review time must be finite and nonnegative.")
+    if duration is not None and math.isfinite(duration) and duration > 0:
+        # Leave room for the last frame, including low frame rate media.
+        return min(seconds, max(0.0, duration - 0.15))
+    return seconds
+
+
+def context_bounds(seconds: float, duration: float | None) -> tuple[float, float]:
+    seconds = clamp_time(seconds, duration)
+    start = max(0.0, seconds - 3)
+    end = seconds + 3
+    if duration is not None and math.isfinite(duration) and duration > 0:
+        end = min(end, duration)
+    return start, end
+
+
+def source_signature(path: Path) -> tuple[int, int, int, int]:
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _ffmpeg(video: Path, start: float, video_index: int) -> list[str]:
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise RuntimeError("FFmpeg is required for review playback.")
+    return [exe, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+            "-ss", f"{start:.6f}", "-i", str(video.resolve()), "-map", f"0:{video_index}"]
+
+
+def _execute(arguments: list[str]) -> bytes:
+    result = subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True,
+                            timeout=35, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        raise RuntimeError("Could not decode this preview. Check the source and FFmpeg build.")
+    return result.stdout
+
+
+def preview_frame(video: Path, seconds: float, duration: float | None, video_index: int) -> bytes:
+    timestamp = clamp_time(seconds, duration)
+    # Accurate input seek is FFmpeg's default for transcoding. The displayed
+    # image is the first available decoded frame, not NLE sequence timecode.
+    image = _execute(_ffmpeg(video, timestamp, video_index)
+                     + ["-an", "-frames:v", "1", "-vf", "scale=520:300:force_original_aspect_ratio=decrease,"
+                        "setsar=1", "-c:v", "png", "-threads", "1", "-f", "image2pipe", "pipe:1"])
+    if not image:
+        raise RuntimeError("No video frame was available at this time.")
+    return image
+
+
+def context_clip(video: Path, output: Path, seconds: float, duration: float | None,
+                 video_index: int, audio_index: int | None) -> Path:
+    start, end = context_bounds(seconds, duration)
+    command = _ffmpeg(video, start, video_index)
+    command += ["-map", f"0:{audio_index}"] if audio_index is not None else ["-an"]
+    command += ["-t", f"{end-start:.6f}", "-vf", "scale=640:640:force_original_aspect_ratio=decrease:"
+                "force_divisible_by=2,setsar=1", "-c:v", "libx264", "-threads", "2", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-n", str(output)]
+    _execute(command)
+    if not output.is_file() or output.stat().st_size == 0:
+        raise RuntimeError("No context clip was available at this time.")
+    return output

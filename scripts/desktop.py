@@ -1,7 +1,10 @@
 """A small graphical launcher for the local YMD Preflight scanner."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import base64
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -9,6 +12,11 @@ import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
+
+if __package__ in (None, ""):  # Also runnable directly from a source checkout.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ymd_preflight.review import clamp_time, context_clip, findings, preview_frame, source_signature
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +56,8 @@ class Desktop:
         self.captions: Path | None = None
         self.report: Path | None = None
         self.report_data: dict | None = None
+        self.scan_source: Path | None = None
+        self.scan_signature: tuple[int, int, int, int] | None = None
         self.process: subprocess.Popen | None = None
         self.output_log = None
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -134,6 +144,8 @@ class Desktop:
             self.status.configure(text="Choose a video before running the checks.", fg="#ffc578")
             return
         try:
+            self.scan_source = self.video
+            self.scan_signature = source_signature(self.video)
             target = Path(tempfile.mkdtemp(prefix="ymd-preflight-"))
             self.report = target / "report.html"
             lang = "ar" if self.language.get() == "Arabic" else "en"
@@ -188,54 +200,199 @@ class Desktop:
             messagebox.showerror("Preflight did not finish", output or f"Process returned {code}.")
 
     def review(self):
-        if not self.report_data:
+        if not self.report_data or not self.report or not self.scan_source:
             return
         report = self.report_data
         report_path = self.report
+        source_path, signature = self.scan_source, self.scan_signature
+        video = report.get("video") or {}
+        audio = report.get("audio") or {}
+        # The selected picture may be shorter than the overall container.
+        duration = report["source"]["duration_seconds"]
+        if video.get("duration_seconds") is not None:
+            duration = video["duration_seconds"] + video.get("timeline_start_seconds", 0)
+        indexed_video = video.get("stream_index")
+
         preview = tk.Toplevel(self.root, bg=BG)
         preview.geometry(self.root.winfo_geometry())
         preview.title("YMD Video Preflight results")
         box = tk.Frame(preview, bg=BG)
-        box.pack(expand=True, fill="both", padx=55, pady=29)
-        source = report["source"]
-        self.label(box, "RESULTS  /  ACTUAL SCAN", 12, color=ACCENT, bold=True).pack(anchor="w")
-        self.label(box, source["name"], 27, bold=True).pack(anchor="w", pady=(5, 3))
+        box.pack(expand=True, fill="both", padx=39, pady=25)
+        self.label(box, "RESULTS  /  LOCAL REVIEW", 11, color=ACCENT, bold=True).pack(anchor="w")
+        self.label(box, report["source"]["name"], 25, bold=True).pack(anchor="w", pady=(2, 3))
         counts = report["summary"]["counts"]
         scan_state = "Full scan" if report["analysis"]["full_scan"] else "Incomplete scan"
-        self.label(box, f"{scan_state}   ·   {counts['pass']} passed   ·   {counts['warn']} review   ·   {counts['fail']} failed",
-                   16, color=SUB).pack(anchor="w", pady=(0, 19))
-        table = tk.Frame(box, bg=BG)
-        table.pack(fill="both", expand=True)
-        results = ttk.Treeview(table, show="headings", columns=("kind", "location", "detail"), height=8)
+        self.label(box, f"{scan_state}   ·   {counts['warn']} checks to review   ·   {counts['fail']} failed",
+                   14, color=SUB).pack(anchor="w", pady=(0, 12))
+
+        main = tk.Frame(box, bg=BG)
+        main.pack(fill="both", expand=True)
+        main.grid_columnconfigure(0, weight=1, minsize=285)
+        main.grid_columnconfigure(1, weight=1, minsize=315)
+        main.grid_rowconfigure(0, weight=1)
+        table = tk.Frame(main, bg=BG)
+        table.grid(row=0, column=0, sticky="nsew", padx=(0, 13))
+        panel = tk.Frame(main, bg=PANEL)
+        panel.grid(row=0, column=1, sticky="nsew")
+        results = ttk.Treeview(table, show="headings", columns=("kind", "location"), selectmode="browse")
         style = ttk.Style(preview)
-        style.configure("Treeview", font=(self.font, 13), rowheight=33)
-        style.configure("Treeview.Heading", font=(self.font, 13, "bold"))
-        for key, title, width in (("kind", "Finding", 177), ("location", "Where to look", 242), ("detail", "Result", 665)):
-            results.heading(key, text=title, anchor="w")
-            results.column(key, width=width, anchor="w")
-        timeline = [
-            (e["start"], kind, e) for kind, spans in report["events"].items() for e in spans
-        ]
-        for _, kind, event in sorted(timeline, key=lambda row: row[0]):
-            results.insert("", "end", values=(kind.title(), f"{format_time(event['start'])} – {format_time(event['end'])}",
-                                               "Review the marked interval"))
-        for issue in (report["subtitles"] or {}).get("issues", []):
-            results.insert("", "end", values=("Captions", f"Cue {issue['cue']}" if issue["cue"] is not None else "SRT file",
-                                               issue["message"]))
-        groups = {"black_events", "silence_events", "freeze_events", "subtitles"}
-        labels = {"fail": "Failed", "warn": "Review"}
-        flagged = [x for x in report["checks"] if x["status"] in labels and x["id"] not in groups]
-        for check in sorted(flagged, key=lambda x: x["status"] != "fail"):
-            results.insert("", "end", values=(check["title"], labels[check["status"]], check["message"]))
-        if not results.get_children():
-            results.insert("", "end", values=("No flagged items", "—", "Review the export before delivery."))
+        style.configure("Treeview", font=(self.font, 11), rowheight=29)
+        style.configure("Treeview.Heading", font=(self.font, 11, "bold"))
+        results.heading("kind", text="Finding", anchor="w")
+        results.heading("location", text="Click to jump", anchor="w")
+        results.column("kind", width=170, minwidth=115, anchor="w")
+        results.column("location", width=154, minwidth=100, anchor="w")
+        rows = {}
+        for row in findings(report):
+            location = format_time(row.start) if row.start is not None else "—"
+            if row.cue is not None:
+                location = f"{location} · cue {row.cue}" if row.start is not None else f"Cue {row.cue}"
+            rows[results.insert("", "end", values=(row.kind, location))] = row
+        if not rows:
+            results.insert("", "end", values=("No flagged items", "—"))
         scroll = ttk.Scrollbar(table, orient="vertical", command=results.yview)
         scroll.pack(side="right", fill="y")
         results.configure(yscrollcommand=scroll.set)
         results.pack(side="left", fill="both", expand=True)
-        self.label(box, "These are review cues. An intentional pause or still may be flagged.", 14, color=SUB).pack(anchor="w", pady=(15, 9))
-        self.button(box, "Open full HTML report", lambda: webbrowser.open(report_path.as_uri()), primary=True).pack(side="left", anchor="n")
-        self.button(box, "Back", preview.destroy).pack(side="left", anchor="n", padx=12)
+
+        frame_label = tk.Label(panel, bg=PANEL, fg=INK, text="Choose a timed finding to see the frame.",
+                               font=(self.font, 12))
+        frame_label.pack(fill="both", expand=True, pady=(8, 0))
+        detail = tk.Label(panel, bg=PANEL, fg=INK, text="", justify="left", anchor="w",
+                          font=(self.font, 11), wraplength=440, padx=12, pady=8)
+        detail.pack(fill="x")
+        detail.bind("<Configure>", lambda event: detail.configure(wraplength=max(150, event.width - 25)))
+        actions = tk.Frame(panel, bg=PANEL)
+        actions.pack(fill="x", padx=10, pady=(2, 9))
+        active = {"time": None, "generation": 0, "pending": None, "player": None, "closed": False}
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ymd-review")
+
+        def run_decoder(callback, handler, *, frame=False):
+            if frame:
+                active["generation"] += 1
+                generation = active["generation"]
+                if active["pending"]:
+                    active["pending"].cancel()
+            else:
+                generation = None
+
+            def verified():
+                if source_signature(source_path) != signature:
+                    raise RuntimeError("The source changed. Rerun the scan to review the new file.")
+                result = callback()
+                if source_signature(source_path) != signature:
+                    raise RuntimeError("The source changed. Rerun the scan to review the new file.")
+                return result
+
+            future = pool.submit(verified)
+            if frame:
+                active["pending"] = future
+
+            def poll():
+                if active["closed"] or (frame and generation != active["generation"]):
+                    return
+                if not future.done():
+                    preview.after(80, poll)
+                    return
+                try:
+                    handler(future.result())
+                except Exception as exc:
+                    detail.configure(text=str(exc))
+                    if frame:
+                        frame_label.configure(image="", text="Frame unavailable")
+                    else:
+                        context_button.configure(state="normal")
+            preview.after(80, poll)
+
+        def show_image(data):
+            picture = tk.PhotoImage(data=base64.b64encode(data).decode("ascii"), master=preview)
+            max_width = max(260, panel.winfo_width() - 16)
+            if picture.width() > max_width:
+                picture = picture.subsample((picture.width() + max_width - 1) // max_width)
+            frame_label.image = picture
+            frame_label.configure(text="", image=picture)
+
+        def select(_event=None):
+            selected = results.selection()
+            row = rows.get(selected[0]) if selected else None
+            active["time"] = None
+            copy_button.configure(state="disabled")
+            context_button.configure(state="disabled")
+            if not row:
+                return
+            text = f"{row.kind}: {row.detail}"
+            if row.start is None or indexed_video is None:
+                active["generation"] += 1
+                detail.configure(text=text)
+                frame_label.configure(image="", text="There is no timed picture for this finding.")
+                return
+            actual = clamp_time(row.start, duration)
+            active["time"] = (row.start, actual)
+            context_button.configure(state="normal")
+            copy_button.configure(state="normal")
+            label = format_time(row.start)
+            if abs(actual - row.start) > .001:
+                label += f" (showing last available area: {format_time(actual)})"
+            detail.configure(text=f"{label}  ·  {text}")
+            frame_label.configure(image="", text="Loading frame…")
+            run_decoder(lambda: preview_frame(source_path, actual, duration, indexed_video), show_image, frame=True)
+
+        def copy():
+            if active["time"] is not None:
+                preview.clipboard_clear()
+                preview.clipboard_append(format_time(active["time"][0]))
+                copy_button.configure(text="Copied")
+                preview.after(900, lambda: copy_button.configure(text="Copy time"))
+
+        def play_clip(path):
+            context_button.configure(state="normal")
+            exe = shutil.which("ffplay")
+            if exe:
+                previous = active["player"]
+                if previous is not None and previous.poll() is None:
+                    previous.terminate()
+                active["player"] = subprocess.Popen(
+                    [exe, "-hide_banner", "-loglevel", "error", "-autoexit",
+                     "-window_title", "YMD · review context", str(path)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            elif not webbrowser.open(path.as_uri()):
+                detail.configure(text=f"Open the local preview file: {path}")
+
+        def play():
+            if active["time"] is None:
+                return
+            actual = active["time"][1]
+            context_button.configure(state="disabled")
+            try:
+                folder = Path(tempfile.mkdtemp(prefix="context-", dir=report_path.parent))
+            except OSError as exc:
+                detail.configure(text=f"Could not create a local context preview: {exc}")
+                context_button.configure(state="normal")
+                return
+            run_decoder(lambda: context_clip(source_path, folder / "review.mp4", actual, duration,
+                                             indexed_video, audio.get("stream_index")), play_clip)
+
+        context_button = self.button(actions, "Play context ±3s", play, primary=True)
+        context_button.pack(side="left")
+        context_button.configure(state="disabled")
+        copy_button = self.button(actions, "Copy time", copy)
+        copy_button.pack(side="left", padx=7)
+        copy_button.configure(state="disabled")
+        results.bind("<<TreeviewSelect>>", select)
+        footer = tk.Frame(box, bg=BG)
+        footer.pack(fill="x", pady=(10, 0))
+        self.button(footer, "Open full HTML report", lambda: webbrowser.open(report_path.as_uri())).pack(side="left")
+
+        def close_review():
+            active["closed"] = True
+            if active["player"] is not None and active["player"].poll() is None:
+                active["player"].terminate()
+            pool.shutdown(wait=False, cancel_futures=True)
+            preview.destroy()
+
+        self.button(footer, "Back", close_review).pack(side="left", padx=9)
+        preview.protocol("WM_DELETE_WINDOW", close_review)
 
     def close(self):
         if self.process is not None:

@@ -249,6 +249,8 @@ def analyze(path: Path, profile: Profile | None = None, subtitles: Path | None =
     media_format = probe.get("format") or {}
     format_start = finite_float(media_format.get("start_time"), 0.0)
     video_end, audio_end = _stream_end(video, format_start), _stream_end(audio, format_start)
+    if video is not None and video_end is not None:
+        video["timeline_start_seconds"] = video_end - video["duration_seconds"]
     duration = _positive(media_format.get("duration")) or max(
         (end for end in (video_end, audio_end) if end is not None), default=None
     )
